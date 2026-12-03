@@ -92,7 +92,7 @@ def serve(workspace: Path | None = None, allow_write: bool = False, allow_shell:
     def ide_health(ide: str) -> str:
         return json.dumps(asyncio.run(ide_client.health(ide)), ensure_ascii=False)
     def ide_command(ide: str, command: str, arguments: dict | None = None) -> str:
-        return json.dumps(asyncio.run(ide_client.execute(ide, command, arguments or {})), ensure_ascii=False)
+        return json.dumps(asyncio.run(ide_client.execute(ide, command, arguments or {}, allow_mutations=settings.allow_write)), ensure_ascii=False)
     registry.register(Tool("ide_health", "Check whether a local VS Code, JetBrains/Android Studio or Unity Editor adapter is connected and report its advertised capabilities.",
         {**obj, "properties": {"ide": {"type": "string", "enum": ["unity", "vscode", "jetbrains"]}}, "required": ["ide"]},
         ide_health))

@@ -257,7 +257,7 @@ class EngineeringPipeline:
         self._save(state)
         self._open_tools(Path(state["worktree_path"]))
         patch_engine = PatchEngine(Path(state["worktree_path"]), state_dir=self.state_dir / run_id / "patches")
-        tasks = {role: self.orchestrator.get(task_id) for role, task_id in state["role_tasks"].items()}
+        tasks = {role: self.orchestrator.get(state["role_tasks"][role])\n                 for role in ("tester", "reviewer", "debugger")}
         return await self._continue_approved(state, patch_engine, tasks["tester"], tasks["reviewer"], tasks["debugger"])
 
     async def _continue_approved(self, state: dict, patch_engine: PatchEngine,

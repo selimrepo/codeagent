@@ -35,6 +35,7 @@ COMMANDS = {
         "jetbrains.debugger.status", "jetbrains.debugger.resume", "jetbrains.debugger.pause",
         "jetbrains.debugger.stepOver", "jetbrains.debugger.stepInto",
         "jetbrains.debugger.stepOut", "jetbrains.debugger.stop",
+        "android.emulator.list", "android.emulator.start", "android.gradle.run", "android.gradle.status",
     },
 }
 READ_ONLY_COMMANDS = {
@@ -42,7 +43,7 @@ READ_ONLY_COMMANDS = {
     "vscode": {"vscode.status", "vscode.workspace.info", "vscode.diagnostics", "vscode.tasks.list",
                "vscode.debug.status", "vscode.editor.active"},
     "jetbrains": {"jetbrains.status", "jetbrains.run-configurations.list", "jetbrains.android.sdk",
-                  "android.adb.devices", "jetbrains.debugger.status"},
+                  "android.adb.devices", "android.emulator.list", "android.gradle.status", "jetbrains.debugger.status"},
 }
 
 

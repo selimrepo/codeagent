@@ -156,7 +156,7 @@ def semantic_graph(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w
         graph.close()
 
 @app.command()
-def engineering(action: str = typer.Argument(..., help="run|resume"),
+def engineering(action: str = typer.Argument(..., help="run|resume|status"),
                 task: str = typer.Argument(""),
                 workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
                 run_id: str = typer.Option("", "--id"),

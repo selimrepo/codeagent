@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 
 class CodeAgentProjectService(private val project: Project) : ProjectComponent, Disposable {
     private var server: HttpServer? = null
+    private var executor: java.util.concurrent.ExecutorService? = null
     private val token: String = PropertiesComponent.getInstance(project).let { props ->
         props.getValue("codeagent.bridge.token") ?: UUID.randomUUID().toString().replace("-", "").also { props.setValue("codeagent.bridge.token", it) }
     }
@@ -28,7 +29,8 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
     override fun projectOpened() {
         try {
             val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 47833), 16)
-            http.executor = Executors.newFixedThreadPool(2)
+            executor = Executors.newFixedThreadPool(2)
+            http.executor = executor
             http.createContext("/v1/health") { ex ->
                 if (authorized(ex)) respond(ex, 200, """{"ok":true,"adapter":"jetbrains","version":"1.0.0","capabilities":["project","run-configurations","execution","android-sdk"]}""")
             }
@@ -106,5 +108,5 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
         ex.responseBody.use { it.write(data) }
     }
     private fun escape(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
-    override fun dispose() { server?.stop(0); server = null }
+    override fun dispose() { server?.stop(0); server = null; executor?.shutdownNow(); executor = null }
 }

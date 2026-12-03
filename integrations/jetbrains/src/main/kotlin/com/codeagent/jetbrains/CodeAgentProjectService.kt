@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 
 class CodeAgentProjectService(private val project: Project) : ProjectComponent, Disposable {
     private var server: HttpServer? = null
-    private var executor: java.util.concurrent.ExecutorService? = null
+    private var executor: java.util.concurrent.ExecutorService? = null\n    private var gradleExecutor: java.util.concurrent.ExecutorService? = null\n    private val gradleRuns = java.util.concurrent.ConcurrentHashMap<String, GradleRun>()\n    private data class GradleRun(val process: Process, val logFile: java.io.File, @Volatile var exitCode: Int? = null, @Volatile var timedOut: Boolean = false)
     private val token: String = PropertiesComponent.getInstance(project).let { props ->
         props.getValue("codeagent.bridge.token") ?: UUID.randomUUID().toString().replace("-", "").also { props.setValue("codeagent.bridge.token", it) }
     }
@@ -30,7 +30,7 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
     override fun projectOpened() {
         try {
             val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 47833), 16)
-            executor = Executors.newFixedThreadPool(2)
+            executor = Executors.newFixedThreadPool(2)\n            gradleExecutor = Executors.newSingleThreadExecutor()
             http.executor = executor
             http.createContext("/v1/health") { ex ->
                 if (authorized(ex)) respond(ex, 200, """{"ok":true,"adapter":"jetbrains","version":"1.0.0","capabilities":["project","run-configurations","execution","android-sdk","adb","debugger"]}""")
@@ -106,6 +106,59 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                     if (process.exitValue() != 0) throw IllegalStateException("ADB failed: " + output)
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"output":"${escape(output)}"}}""")
                 }
+                "android.emulator.list" -> {
+                    val sdk = androidSdk()
+                    val emulator = java.io.File(sdk, if (SystemInfo.isWindows) "emulator/emulator.exe" else "emulator/emulator")
+                    if (!emulator.isFile) throw IllegalStateException("Android emulator executable not found")
+                    val process = ProcessBuilder(emulator.absolutePath, "-list-avds").redirectErrorStream(true).start()
+                    if (!process.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) { process.destroyForcibly(); throw IllegalStateException("Emulator list timed out") }
+                    val output = process.inputStream.bufferedReader().use { it.readText().take(8000) }
+                    if (process.exitValue() != 0) throw IllegalStateException("Emulator list failed: " + output)
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"avds":"${escape(output)}"}}""")
+                }
+                "android.emulator.start" -> {
+                    if (!approved(body)) throw SecurityException("Starting an emulator requires approved=true")
+                    val avd = Regex(""""avd"\s*:\s*"([A-Za-z0-9_.-]{1,64})"""").find(body)?.groupValues?.get(1)
+                        ?: throw IllegalArgumentException("Valid AVD name is required")
+                    val sdk = androidSdk()
+                    val emulator = java.io.File(sdk, if (SystemInfo.isWindows) "emulator/emulator.exe" else "emulator/emulator")
+                    if (!emulator.isFile) throw IllegalStateException("Android emulator executable not found")
+                    val list = ProcessBuilder(emulator.absolutePath, "-list-avds").redirectErrorStream(true).start()
+                    if (!list.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) { list.destroyForcibly(); throw IllegalStateException("Emulator list timed out") }
+                    val avds = list.inputStream.bufferedReader().use { it.readLines() }
+                    if (avd !in avds) throw IllegalArgumentException("AVD name is not installed")
+                    val process = ProcessBuilder(emulator.absolutePath, "-avd", avd, "-no-snapshot-load").start()
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"started":true,"pid":${process.pid()}}}""")
+                }
+                "android.gradle.run" -> {
+                    if (!approved(body)) throw SecurityException("Gradle task execution requires approved=true")
+                    val task = Regex(""""task"\s*:\s*"([A-Za-z][A-Za-z0-9:._-]{0,100})"""").find(body)?.groupValues?.get(1)
+                        ?: throw IllegalArgumentException("Gradle task is required")
+                    val allowedTasks = setOf("assembleDebug", "assembleRelease", "testDebugUnitTest", "testReleaseUnitTest", "lintDebug", "lintRelease", "bundleRelease", "connectedDebugAndroidTest")
+                    if (task !in allowedTasks) throw SecurityException("Gradle task is not in the built-in allowlist")
+                    val root = java.io.File(project.basePath ?: throw IllegalStateException("Project path unavailable"))
+                    val wrapper = java.io.File(root, if (SystemInfo.isWindows) "gradlew.bat" else "gradlew")
+                    if (!wrapper.isFile) throw IllegalStateException("Gradle wrapper not found in project root")
+                    val idRun = UUID.randomUUID().toString()
+                    val log = java.io.File(System.getProperty("java.io.tmpdir"), "codeagent-gradle-$idRun.log")
+                    val commandLine = if (SystemInfo.isWindows) listOf("cmd.exe", "/c", wrapper.absolutePath, task) else listOf(wrapper.absolutePath, task)
+                    val process = ProcessBuilder(commandLine).directory(root).redirectErrorStream(true).redirectOutput(log).start()
+                    val run = GradleRun(process, log)
+                    gradleRuns[idRun] = run
+                    gradleExecutor?.submit {
+                        run.timedOut = !process.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)
+                        if (run.timedOut) process.destroyForcibly()
+                        if (!run.timedOut) run.exitCode = process.exitValue()
+                    }
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"taskId":"$idRun","started":true,"task":"$task"}}""")
+                }
+                "android.gradle.status" -> {
+                    val taskId = Regex(""""taskId"\s*:\s*"([a-f0-9-]{36})"""").find(body)?.groupValues?.get(1)
+                        ?: throw IllegalArgumentException("Gradle taskId is required")
+                    val run = gradleRuns[taskId] ?: throw IllegalArgumentException("Unknown Gradle taskId")
+                    val output = if (run.logFile.isFile) run.logFile.readText().takeLast(24000) else ""
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"running":${run.exitCode == null && !run.timedOut},"exitCode":${run.exitCode ?: -1},"timedOut":${run.timedOut},"output":"${escape(output)}"}}""")
+                }
                 "jetbrains.android.sdk" -> {
                     val sdk = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: ""
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"sdk":"${escape(sdk)}","available":${sdk.isNotBlank()}}}""")
@@ -115,7 +168,7 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
         } catch (e: Exception) { respond(ex, 200, """{"id":"$id","ok":false,"error":"${escape(e.message ?: "Command failed")}"}""") }
     }
 
-    private fun authorized(ex: HttpExchange): Boolean {
+    private fun androidSdk(): String = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")\n        ?: throw IllegalStateException("ANDROID_HOME or ANDROID_SDK_ROOT is not configured")\n\n    private fun approved(body: String): Boolean = Regex(""""approved"\\s*:\\s*true""").containsMatchIn(body)\n\n    private fun authorized(ex: HttpExchange): Boolean {
         if (!ex.remoteAddress.address.isLoopbackAddress) { respond(ex, 403, """{"ok":false,"error":"Loopback only"}"""); return false }
         val supplied = ex.requestHeaders.getFirst("Authorization") ?: ""
         val ok = MessageDigest.isEqual(supplied.toByteArray(), "Bearer $token".toByteArray())
@@ -130,5 +183,5 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
         ex.responseBody.use { it.write(data) }
     }
     private fun escape(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
-    override fun dispose() { server?.stop(0); server = null; executor?.shutdownNow(); executor = null }
+    override fun dispose() { server?.stop(0); server = null; executor?.shutdownNow(); executor = null; gradleExecutor?.shutdownNow(); gradleExecutor = null; gradleRuns.values.forEach { if (it.exitCode == null) it.process.destroyForcibly() }; gradleRuns.clear() }
 }

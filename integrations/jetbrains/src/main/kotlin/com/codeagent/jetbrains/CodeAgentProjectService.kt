@@ -22,6 +22,8 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
         props.getValue("codeagent.bridge.token") ?: UUID.randomUUID().toString().replace("-", "").also { props.setValue("codeagent.bridge.token", it) }
     }
 
+    fun bridgeToken(): String = token
+
     override fun projectOpened() {
         try {
             val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 47833), 16)

@@ -126,7 +126,6 @@ class EngineeringPipeline:
         return "\n".join(sections)[:40000]
 
     async def run(self, task: str, *, test_command: str = "", max_iterations: int = 2) -> dict[str, Any]:
-                  test_command: str = "", max_iterations: int = 2) -> dict[str, Any]:
         if not self.settings.allow_write:
             raise PermissionError("Engineering workflow requires --allow-write.")
         if test_command and not self.settings.allow_shell:

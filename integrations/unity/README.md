@@ -1,6 +1,6 @@
 # Unity Editor Bridge
 
-Copy this folder into a Unity project at `Assets/CodeAgent/Editor`. Requires Unity 2021.3 LTS or newer with the Test Framework package installed.
+Install this directory as a local Unity Package: in `Packages/manifest.json`, add `"com.codeagent.ide-bridge": "file:../path/to/codeagent/integrations/unity"`. Requires Unity 2021.3 LTS or newer; the package declares the Unity Test Framework dependency.
 
 After the Editor domain reload, the bridge listens only on `127.0.0.1:47831`. In Unity use **Tools → CodeAgent → Copy bridge token**, then set `CODEAGENT_UNITY_TOKEN` in the environment of the CodeAgent process. Restart CodeAgent after changing the variable. The token is stored in EditorPrefs; use **Regenerate bridge token** to rotate it.
 

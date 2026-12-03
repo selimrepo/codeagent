@@ -7,7 +7,13 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
+
+from .desktop_monitor import latest_engineering_run, parse_prometheus_metrics, token_totals
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -96,8 +102,13 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         self.env = read_env(self.env_path)
         self.run_id = ""
         self.busy = False
+        self._monitor_busy = False
+        self.server_process: subprocess.Popen | None = None
+        self.server_log_thread: threading.Thread | None = None
         self.fields: dict[str, Gtk.Entry] = {}
         self._build_shell()
+        GLib.timeout_add_seconds(3, self._schedule_monitor)
+        self._schedule_monitor()
         self._load_profiles()
         if not (self.root / ".codeagent" / "desktop-onboarding.done").exists():
             self.show_page("setup")
@@ -281,7 +292,16 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
             detail.set_halign(Gtk.Align.START)
             item.append(detail)
             roles.attach(item, i, 0, 1, 1)
+        telemetry = self._card(page, "Live system telemetry", "GPU memory and token counters appear only when measurable.")
+        self.telemetry_label = Gtk.Label(label="Waiting for runtime telemetry…")
+        self.telemetry_label.set_halign(Gtk.Align.START)
+        self.telemetry_label.set_selectable(True)
+        telemetry.append(self.telemetry_label)
+        self._heading(page, "Live five-agent task graph", "Persisted workflow state · refreshes every 3 seconds")
+        self.agent_graph = Gtk.Grid(column_spacing=8, row_spacing=8)
+        page.append(self.agent_graph)
         self.dashboard_output = self._output(page, "Activity and diagnostic output")
+        self.live_log = self._output(page, "Live process log")
 
     def _build_setup(self):
         page = self._page("setup", "First-run setup")
@@ -419,6 +439,10 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         self._button(actions, "Load status", self.load_status)
         self._button(actions, "Approve and resume patch", self.approve_patch, True)
         self.task_output = self._output(page, "Run details, patch preview and test evidence")
+        self._heading(page, "Dependency graph")
+        self.task_graph = Gtk.Grid(column_spacing=8, row_spacing=8)
+        page.append(self.task_graph)
+        self.task_log = self._output(page, "Live execution log")
 
     def _build_settings(self):
         page = self._page("settings", "Runtime settings")
@@ -438,6 +462,20 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
                            "Write and shell access are requested per task, never silently enabled by this screen.")
         self._entry(card2, "Sandbox image", self.env.get("CODEAGENT_SANDBOX_IMAGE", "codeagent-sandbox:py312"), "CODEAGENT_SANDBOX_IMAGE")
         self._button(page, "Save runtime settings", lambda _b: self._save_fields(), True)
+        server = self._card(page, "llama.cpp server control", "Launches a local llama-server with explicit arguments; no shell is used.")
+        self.server_fields = {}
+        self.server_fields["binary"] = self._entry(server, "llama-server executable", self.env.get("CODEAGENT_LLAMA_SERVER", shutil.which("llama-server") or ""), placeholder="C:\\msys64\\ucrt64\\bin\\llama-server.exe")
+        self.server_fields["model"] = self._entry(server, "GGUF model file", self.env.get("CODEAGENT_LLAMA_MODEL", ""), placeholder="D:\\Models\\model.gguf")
+        self.server_fields["port"] = self._entry(server, "Port", self.env.get("CODEAGENT_LLAMA_PORT", "8080"))
+        self.server_fields["context"] = self._entry(server, "Context length", self.env.get("CODEAGENT_LLAMA_CONTEXT", "8192"))
+        self.server_fields["gpu_layers"] = self._entry(server, "GPU layers (-ngl)", self.env.get("CODEAGENT_LLAMA_GPU_LAYERS", "99"))
+        server_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        server.append(server_actions)
+        self._button(server_actions, "Start llama.cpp", self.start_model_server, True)
+        self._button(server_actions, "Stop managed server", self.stop_model_server)
+        self.server_status = Gtk.Label(label="Server not managed by this window")
+        self.server_status.set_halign(Gtk.Align.START)
+        server.append(self.server_status)
 
     def _output(self, parent, title):
         card = self._card(parent, title)
@@ -536,10 +574,20 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
             try:
                 env = os.environ.copy()
                 env.update(self.env)
-                result = subprocess.run(command, cwd=self.root, env=env, capture_output=True,
-                                        text=True, encoding="utf-8", errors="replace", timeout=3600)
-                output = (result.stdout + "\n" + result.stderr).strip()
-                code = result.returncode
+                process = subprocess.Popen(command, cwd=self.root, env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                    bufsize=1, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                chunks = []
+                started = time.monotonic()
+                assert process.stdout is not None
+                for line in process.stdout:
+                    chunks.append(line)
+                    GLib.idle_add(self._append_live_log, line.rstrip("\n"))
+                    if time.monotonic() - started > 3600:
+                        process.kill()
+                        raise TimeoutError("Background operation exceeded 3600 seconds")
+                code = process.wait()
+                output = "".join(chunks).strip()
             except Exception as exc:
                 output, code = f"{type(exc).__name__}: {exc}", 1
             GLib.idle_add(self._finish_async, callback, code, output)
@@ -578,6 +626,157 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
             if key == name:
                 button.add_css_class("nav-active")
 
+
+    def _append_live_log(self, line: str):
+        for view in (getattr(self, "live_log", None), getattr(self, "task_log", None)):
+            if view is None:
+                continue
+            buffer = view.get_buffer()
+            buffer.insert(buffer.get_end_iter(), line + "\n")
+            lines = buffer.get_line_count()
+            if lines > 1500:
+                buffer.delete(buffer.get_start_iter(), buffer.get_iter_at_line(lines - 1500))
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_monitor(self):
+        if self._monitor_busy:
+            return GLib.SOURCE_CONTINUE
+        self._monitor_busy = True
+
+        def collect():
+            snapshot = {"run": latest_engineering_run(self.root), "server": {}, "gpu": None}
+            parsed = urlsplit(self.env.get("CODEAGENT_BASE_URL", "http://127.0.0.1:8080/v1"))
+            if parsed.scheme and parsed.netloc:
+                root = f"{parsed.scheme}://{parsed.netloc}"
+                for name in ("health", "metrics"):
+                    try:
+                        request = urllib.request.Request(root + "/" + name)
+                        with urllib.request.urlopen(request, timeout=1.2) as response:
+                            body = response.read(2_000_000).decode("utf-8", errors="replace")
+                        snapshot["server"][name] = body if name == "metrics" else response.status
+                    except (OSError, urllib.error.URLError, TimeoutError):
+                        pass
+            try:
+                gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu",
+                    "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=1.5,
+                    check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if gpu.returncode == 0 and gpu.stdout.strip():
+                    snapshot["gpu"] = gpu.stdout.strip().splitlines()[0]
+            except (OSError, subprocess.SubprocessError):
+                pass
+            metrics = parse_prometheus_metrics(snapshot["server"].get("metrics", ""))
+            snapshot["tokens"] = token_totals(metrics)
+            snapshot["server"]["processing"] = metrics.get("llamacpp:requests_processing")
+            GLib.idle_add(self._render_monitor, snapshot)
+
+        threading.Thread(target=collect, daemon=True).start()
+        return GLib.SOURCE_CONTINUE
+
+    def _render_monitor(self, snapshot: dict):
+        self._monitor_busy = False
+        gpu = snapshot.get("gpu") or "unavailable (nvidia-smi not found)"
+        tokens = snapshot.get("tokens", {})
+        prompt, generated = tokens.get("prompt_tokens"), tokens.get("generated_tokens")
+        prompt_text = f"{prompt:,.0f}" if prompt is not None else "not exported by server"
+        generated_text = f"{generated:,.0f}" if generated is not None else "not exported by server"
+        server = snapshot.get("server", {})
+        health = "reachable" if "health" in server or "metrics" in server else "not detected"
+        self.telemetry_label.set_text(
+            f"GPU: {gpu}\nllama-server: {health} · active requests: {server.get('processing', 'n/a')}\n"
+            f"Prompt tokens (cumulative): {prompt_text} · generated tokens (cumulative): {generated_text}")
+        run = snapshot.get("run")
+        self._draw_agent_graph(self.agent_graph, run)
+        self._draw_agent_graph(self.task_graph, run)
+        return GLib.SOURCE_REMOVE
+
+    def _draw_agent_graph(self, grid: Gtk.Grid, run: dict | None):
+        child = grid.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            grid.remove(child)
+            child = nxt
+        if not run:
+            label = Gtk.Label(label="No persisted engineering run yet.")
+            label.set_halign(Gtk.Align.START)
+            grid.attach(label, 0, 0, 1, 1)
+            return
+        labels = {"architect": "ARCHITECT", "developer": "DEVELOPER",
+                  "tester": "TESTER", "reviewer": "REVIEWER", "debugger": "DEBUGGER"}
+        dependencies = {"architect": "START", "developer": "↑ Architect",
+                        "tester": "↑ Developer", "reviewer": "↑ Developer",
+                        "debugger": "↑ Tester + Reviewer"}
+        states = run.get("role_states", {})
+        for index, role in enumerate(("architect", "developer", "tester", "reviewer", "debugger")):
+            state = states.get(role, {}).get("status", "queued")
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            tile.add_css_class("role-tile")
+            name = Gtk.Label(label=labels[role])
+            name.add_css_class("role-name")
+            name.set_halign(Gtk.Align.START)
+            tile.append(name)
+            status = Gtk.Label(label=state.upper())
+            status.set_halign(Gtk.Align.START)
+            status.add_css_class("muted")
+            tile.append(status)
+            dep = Gtk.Label(label=dependencies[role])
+            dep.add_css_class("muted")
+            dep.set_halign(Gtk.Align.START)
+            tile.append(dep)
+            grid.attach(tile, index, 0, 1, 1)
+        summary = Gtk.Label(label=f"Run {run['id']} · {run.get('phase', 'unknown')} · {run.get('task', '')[:180]}")
+        summary.set_halign(Gtk.Align.START)
+        summary.set_wrap(True)
+        grid.attach(summary, 0, 1, 5, 1)
+
+    def start_model_server(self, _button):
+        if self.server_process and self.server_process.poll() is None:
+            self._notify("A server started by this window is already running.")
+            return
+        values = {key: entry.get_text().strip() for key, entry in self.server_fields.items()}
+        binary, model = Path(values["binary"]).expanduser(), Path(values["model"]).expanduser()
+        try:
+            port, context, gpu_layers = (int(values[key]) for key in ("port", "context", "gpu_layers"))
+            if not (1 <= port <= 65535 and 256 <= context <= 1048576 and 0 <= gpu_layers <= 999):
+                raise ValueError("Port/context/GPU-layer value is outside the allowed range.")
+            if not binary.is_file() or not model.is_file():
+                raise FileNotFoundError("Select an existing llama-server executable and GGUF model file.")
+        except (ValueError, OSError) as exc:
+            self._notify(str(exc))
+            return
+        command = [str(binary), "-m", str(model), "--host", "127.0.0.1",
+                   "--port", str(port), "-c", str(context), "-ngl", str(gpu_layers)]
+        try:
+            self.server_process = subprocess.Popen(command, cwd=self.root, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.server_status.set_text(f"Managed server PID {self.server_process.pid} · port {port}")
+            self._append_live_log("Starting llama-server: " + " ".join(command))
+            self.server_log_thread = threading.Thread(target=self._stream_server_log, daemon=True)
+            self.server_log_thread.start()
+        except OSError as exc:
+            self._notify(f"Could not start llama-server: {exc}")
+
+    def _stream_server_log(self):
+        process = self.server_process
+        if not process or not process.stdout:
+            return
+        for line in process.stdout:
+            GLib.idle_add(self._append_live_log, "[llama-server] " + line.rstrip("\n"))
+        GLib.idle_add(self._server_exited, process.returncode)
+
+    def _server_exited(self, return_code):
+        self.server_status.set_text(f"llama-server exited · code {return_code}")
+        return GLib.SOURCE_REMOVE
+
+    def stop_model_server(self, _button):
+        process = self.server_process
+        if not process or process.poll() is not None:
+            self.server_status.set_text("No managed llama-server process is running.")
+            return
+        process.terminate()
+        self.server_status.set_text("Stopping managed llama-server…")
+        threading.Thread(target=process.wait, daemon=True).start()
+
     def _load_css(self):
         css = b"""
         window { background: #0b1020; color: #e7ecf5; }
@@ -605,6 +804,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         .secondary-button { background: #1c2b45; color: #dbe7fa; border: 1px solid #31496d; border-radius: 8px; padding: 9px 15px; }
         .step-indicator { color: #8bb7ff; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
         .check-line { color: #c3d0e4; font-family: monospace; }
+        .role-tile { min-width: 120px; }
         """
         provider = Gtk.CssProvider()
         provider.load_from_data(css)

@@ -129,3 +129,41 @@ $env:CODEAGENT_LSP_TYPESCRIPT = "typescript-language-server --stdio"
 ```
 
 When configured, semantic indexing asks the language server for each call site's definition and records compiler-backed edges with confidence 1.0. If no server is configured, startup fails, or a definition is ambiguous, the graph falls back to conservative import/receiver-type heuristics and keeps unresolved calls explicit. LSP server commands are operator-configured host processes, not Docker-sandboxed commands; install only trusted servers. Calls sharing a source line can still require more precise Tree-sitter column data, so inspect ambiguous results before treating them as proof.
+
+
+## Independent llama.cpp role models (v0.5)
+
+Each engineering role has its own OpenAI-compatible base URL, API key, model alias, context-window budget, output-token limit, sampling temperature and request-concurrency limit. Configure five independent llama.cpp servers or use distinct aliases on a shared compatible endpoint.
+
+PowerShell example:
+
+```powershell
+$env:CODEAGENT_ARCHITECT_BASE_URL = "http://127.0.0.1:8081/v1"
+$env:CODEAGENT_ARCHITECT_MODEL = "qwen-architect"
+$env:CODEAGENT_ARCHITECT_CONTEXT_SIZE = "16384"
+$env:CODEAGENT_ARCHITECT_MAX_TOKENS = "4096"
+
+$env:CODEAGENT_DEVELOPER_BASE_URL = "http://127.0.0.1:8082/v1"
+$env:CODEAGENT_DEVELOPER_MODEL = "qwen-coder"
+$env:CODEAGENT_DEVELOPER_CONTEXT_SIZE = "32768"
+$env:CODEAGENT_DEVELOPER_MAX_TOKENS = "8192"
+
+$env:CODEAGENT_TESTER_BASE_URL = "http://127.0.0.1:8083/v1"
+$env:CODEAGENT_TESTER_MODEL = "qwen-review"
+$env:CODEAGENT_TESTER_TEMPERATURE = "0.0"
+
+$env:CODEAGENT_REVIEWER_BASE_URL = "http://127.0.0.1:8084/v1"
+$env:CODEAGENT_REVIEWER_MODEL = "deepseek-review"
+$env:CODEAGENT_REVIEWER_TEMPERATURE = "0.0"
+
+$env:CODEAGENT_DEBUGGER_BASE_URL = "http://127.0.0.1:8085/v1"
+$env:CODEAGENT_DEBUGGER_MODEL = "qwen-reasoner"
+$env:CODEAGENT_DEBUGGER_MAX_TOKENS = "4096"
+$env:CODEAGENT_ROLE_MAX_CONCURRENCY = "1"
+```
+
+Each URL is the OpenAI-compatible API root; CodeAgent appends `/chat/completions`. Role API keys use `CODEAGENT_<ROLE>_API_KEY` and inherit `CODEAGENT_API_KEY` when unset. All role settings follow `CODEAGENT_<ROLE>_{BASE_URL,MODEL,API_KEY,CONTEXT_SIZE,MAX_TOKENS,TEMPERATURE}`. Run `codeagent models` to inspect effective profiles without exposing keys.
+
+`CONTEXT_SIZE` is a profile/budget declaration, not a remote context-resize command. Start llama.cpp with a compatible `--ctx-size`; ensure prompt plus `MAX_TOKENS` fits. CodeAgent transmits `max_tokens` and `temperature`. Tool calling requires a model/server combination that supports the OpenAI-compatible tools schema.
+
+A profile is not a promise that five large models fit in VRAM simultaneously. On a 12 GB GPU, prefer one GPU-resident model plus CPU/RAM-backed model servers, or model aliases on a shared serving layer. Tester and Reviewer run concurrently; keep concurrency at 1 unless memory headroom is measured. Model profile metadata is persisted per run, excluding API keys.

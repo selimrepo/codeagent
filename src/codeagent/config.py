@@ -8,6 +8,11 @@ class Settings(BaseSettings):
     base_url: str = "http://127.0.0.1:8080/v1"
     api_key: str = "local"
     model: str = "local-model"
+    architect_model: str = ""
+    developer_model: str = ""
+    tester_model: str = ""
+    reviewer_model: str = ""
+    debugger_model: str = ""
     workspace: Path = Field(default_factory=Path.cwd)
     max_steps: int = Field(default=20, ge=1, le=80)
     request_timeout: float = Field(default=180.0, gt=0, le=600)

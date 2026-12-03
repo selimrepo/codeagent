@@ -170,12 +170,12 @@ def test_engineering_pipeline_debugger_repair_requires_second_approval(tmp_path,
         async def close(self):
             return None
     class FakeSandbox:
-        count = 0
+        runs = 0
         def __init__(self, workspace, limits):
             pass
         def run(self, command):
-            self.count += 1
-            return "exit_code=1\\nfailed" if self.count == 1 else "exit_code=0\\n1 passed"
+            type(self).runs += 1
+            return "exit_code=1\\nfailed" if type(self).runs == 1 else "exit_code=0\\n1 passed"
     monkeypatch.setattr(engineering, "ChatClient", FakeClient)
     monkeypatch.setattr(engineering, "DockerSandbox", FakeSandbox)
     settings = Settings(workspace=root, allow_write=True, allow_shell=True,

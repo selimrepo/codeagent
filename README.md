@@ -88,7 +88,16 @@ Run `codeagent mcp --workspace "D:\\Projects\\MyGame"` as an MCP stdio server. V
   }
 }
 ```
-Android Studio and Unity integrations can use any MCP client/bridge that launches a stdio server. Configure the same command and set workspace to the Android or Unity project root. Unity Editor API automation is not included; this integration exposes project files and tools, not direct Editor control. Keep write/shell permissions off until explicitly needed.
+Android Studio and Unity can connect through the dedicated host-side adapters under `integrations/`. The adapters provide direct IDE API control, separately from source-file MCP tools. See [Universal IDE Control](integrations/README.md) for installation, tokens, command allowlists and current capability boundaries. Keep write/shell permissions off until explicitly needed.
+
+## Universal IDE Control (v1)
+
+The MCP server exposes `ide_health` and `ide_command` for authenticated local adapters:
+- Unity Editor: Hierarchy, Inspector read/write, Selection, GameObjects, scene open/save, Play Mode, Test Runner launch and BuildPipeline.
+- VS Code: workspace state, diagnostics, configured tasks and debug sessions.
+- IntelliJ IDEA / Android Studio: project/run configurations, debugger controls, Android SDK and ADB device discovery.
+
+All adapters bind to loopback and require per-install bearer tokens. Read-only inspection is available by default. IDE mutations are disabled unless MCP is launched with `--allow-write`; adapter-specific approval is still required for task/debug/run and Unity mutation commands. The integrations README documents the exact command set and limitations.
 
 ## Components
 - Tree-sitter grammars for Java, Kotlin, C/C++, Rust, C#, Python, TypeScript/TSX, JavaScript, Go, Ruby, PHP, Swift and Scala; persisted symbol spans and syntactic call edges.

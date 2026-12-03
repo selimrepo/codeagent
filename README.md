@@ -23,7 +23,7 @@ Build sandbox: `codeagent build-sandbox`.
 Start one or more llama.cpp servers with the OpenAI-compatible API enabled. Example single-server launch:
 
 ```powershell
-llama-server.exe -m D:\\Models\\Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 16384 -ngl 99
+llama-server.exe -m D:\Models\Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 16384 -ngl 99
 ```
 
 For genuinely different models, run separate server processes/ports (only if VRAM/RAM permits), or use one shared server and switch its loaded model out-of-band. CodeAgent does not dynamically load GGUF files or hot-swap a model in a running llama-server.
@@ -76,14 +76,14 @@ codeagent eval-report --workspace .
 Patch application is intentionally separate from model tool execution and requires explicit operator approval.
 
 ## MCP IDE integration
-Run `codeagent mcp --workspace "D:\\Projects\\MyGame"` as an MCP stdio server. VS Code MCP config example:
+Run `codeagent mcp --workspace "D:\Projects\MyGame"` as an MCP stdio server. VS Code MCP config example:
 ```json
 {
   "servers": {
     "codeagent": {
       "type": "stdio",
       "command": "codeagent",
-      "args": ["mcp", "--workspace", "D:\\Projects\\MyGame"]
+      "args": ["mcp", "--workspace", "D:\Projects\MyGame"]
     }
   }
 }
@@ -105,10 +105,10 @@ Docker is not a VM boundary; use rootless Docker or a disposable VM for hostile 
 Each role has a distinct model client and fresh conversation. If role model variables are absent, they fall back to the global model. The workflow stages unified diffs and requires explicit approval before applying them in an isolated worktree. Tester and Reviewer run concurrently after patch application; failed gates route through Debugger and a corrective Developer task. Every corrective patch requires fresh approval. Worktrees are not automatically merged into the primary checkout.
 
 ```powershell
-codeagent engineering run "Refactor the rendering pipeline" --workspace D:\\MyProject --allow-write --allow-shell --test-command "pytest -q"
-codeagent engineering resume --workspace D:\\MyProject --id RUN_ID --approve-patch --allow-write --allow-shell
-codeagent engineering status --workspace D:\\MyProject --id RUN_ID
-codeagent semantic-graph --workspace D:\\MyProject --symbol Render
+codeagent engineering run "Refactor the rendering pipeline" --workspace D:\MyProject --allow-write --allow-shell --test-command "pytest -q"
+codeagent engineering resume --workspace D:\MyProject --id RUN_ID --approve-patch --allow-write --allow-shell
+codeagent engineering status --workspace D:\MyProject --id RUN_ID
+codeagent semantic-graph --workspace D:\MyProject --symbol Render
 ```
 
 ### Compiler-backed semantic resolution
@@ -154,10 +154,10 @@ powershell -ExecutionPolicy Bypass -File scripts/install_gui_windows.ps1
 The installer installs MSYS2 through WinGet if it is not already present, installs the UCRT64 GTK4/PyGObject packages, installs CodeAgent into that Python environment and verifies that GTK can be imported. Start the application with:
 
 ```powershell
-scripts\\run_gui_windows.cmd
+scripts\run_gui_windows.cmd
 ```
 
-For an existing custom MSYS2 installation, set `$env:MSYS2_ROOT` before running either script. The native launcher stores the selected workspace under `%APPDATA%\\CodeAgent\\desktop.json`; you do not need to launch the UI from the project directory each time. Windows Defender SmartScreen or organizational policy may ask for confirmation when WinGet installs MSYS2. The installer does not download model weights or launch llama-server automatically.
+For an existing custom MSYS2 installation, set `$env:MSYS2_ROOT` before running either script. The native launcher stores the selected workspace under `%APPDATA%\CodeAgent\desktop.json`; you do not need to launch the UI from the project directory each time. Windows Defender SmartScreen or organizational policy may ask for confirmation when WinGet installs MSYS2. The installer does not download model weights or launch llama-server automatically.
 
 WSL2 + WSLg remains an optional alternative; it is no longer the only supported Windows route.
 

@@ -14,6 +14,7 @@ from .orchestrator import MultiAgentOrchestrator
 from .patch_engine import PatchEngine
 from .sandbox import DockerSandbox, SandboxLimits
 from .worktrees import WorktreeManager
+from .semantic_graph import SemanticCallGraph
 
 ROLE_PROMPTS = {
  "architect": "You are the Architect. Inspect the task and repository context, identify impacted modules, contracts, risks and acceptance criteria. Return a concise actionable implementation plan. Do not write code.",
@@ -87,7 +88,44 @@ class EngineeringPipeline:
             raise ValueError("Developer response is not a complete unified diff")
         return diff
 
-    async def run(self, task: str, *, approve_patch: bool = False,
+    def _repository_context(self, worktree: Path) -> str:
+        ignored = {".git", ".venv", "venv", "node_modules", "target", "build", "dist", ".codeagent"}
+        files = []
+        for path in sorted(worktree.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(worktree)
+            if any(part in ignored for part in rel.parts):
+                continue
+            files.append(rel.as_posix())
+            if len(files) >= 250:
+                break
+        sections = ["Repository files (first 250):\n" + "\n".join(files)]
+        manifests = {"README.md", "pyproject.toml", "package.json", "Cargo.toml", "build.gradle",
+                     "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml",
+                     "go.mod", "Directory.Build.props", "global.json"}
+        for rel in files:
+            if Path(rel).name in manifests or rel.lower().endswith((".sln", ".csproj")):
+                try:
+                    data = (worktree / rel).read_text(encoding="utf-8", errors="replace")[:5000]
+                    sections.append(f"\n--- {rel} ---\n{data}")
+                except OSError:
+                    continue
+                if sum(map(len, sections)) > 24000:
+                    break
+        try:
+            graph = SemanticCallGraph(worktree)
+            try:
+                stats = graph.index()
+                sections.append(f"\nStatic graph summary: {json.dumps(stats)}")
+                sections.append("Top symbols: " + json.dumps(graph.symbols(limit=100), ensure_ascii=False)[:12000])
+            finally:
+                graph.close()
+        except Exception as exc:
+            sections.append(f"Static graph unavailable: {type(exc).__name__}: {exc}")
+        return "\n".join(sections)[:40000]
+
+    async def run(self, task: str, *, test_command: str = "", max_iterations: int = 2) -> dict[str, Any]:
                   test_command: str = "", max_iterations: int = 2) -> dict[str, Any]:
         if not self.settings.allow_write:
             raise PermissionError("Engineering workflow requires --allow-write.")
@@ -100,16 +138,17 @@ class EngineeringPipeline:
         tester = self._role_task("tester", f"Test: {task}", [developer["id"]])
         reviewer = self._role_task("reviewer", f"Review: {task}", [developer["id"]])
         debugger = self._role_task("debugger", f"Debug: {task}", [tester["id"], reviewer["id"]])
+        repo_context = self._repository_context(Path(wt["path"]))
         state = {
             "id": run_id, "task": task, "worktree_id": wt["id"], "worktree_path": wt["path"],
             "phase": "planning", "created": time.time(), "test_command": test_command,
             "max_iterations": max(1, min(max_iterations, 4)), "iteration": 0,
             "role_tasks": {x["role"]: x["id"] for x in (architect, developer, tester, reviewer, debugger)},
-            "evidence": [], "patch_id": None, "approved": bool(approve_patch),
+            "evidence": [], "patch_id": None, "approved": False,
         }
         self._save(state)
         self._transition(architect, "running")
-        context = f"Task: {task}\nRepository root: {self.root}\nTask worktree: {wt['path']}\n"
+        context = f"Task: {task}\nRepository root: {self.root}\nTask worktree: {wt['path']}\nRepository context:\n{repo_context}\n"
         plan = await self._ask("architect", context + "Produce architecture plan, impacted files, constraints and acceptance criteria.")
         self._transition(architect, "succeeded", {"plan": plan[:12000]})
         state["plan"] = plan
@@ -123,9 +162,7 @@ class EngineeringPipeline:
         state["patch_preview"] = staged["preview"]
         state["phase"] = "awaiting_approval"
         self._save(state)
-        if not approve_patch:
-            return self._public_state(state) | {"message": "Patch staged. Inspect the preview, then resume with explicit --approve-patch."}
-        return await self._continue_approved(state, patch_engine, tester, reviewer, debugger)
+        return self._public_state(state) | {"message": "Patch staged. Inspect the preview, then resume with explicit --approve-patch."}
 
     async def resume(self, run_id: str, *, approve_patch: bool = False) -> dict[str, Any]:
         state = self._load(run_id)

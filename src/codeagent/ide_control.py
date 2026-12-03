@@ -30,7 +30,7 @@ COMMANDS = {
     },
     "jetbrains": {
         "jetbrains.status", "jetbrains.run-configurations.list",
-        "jetbrains.run-configurations.run", "jetbrains.android.sdk", "android.adb.devices",
+        "jetbrains.run-configurations.run", "jetbrains.android.sdk", "android.adb.devices",\n        "jetbrains.debugger.status", "jetbrains.debugger.resume", "jetbrains.debugger.pause",\n        "jetbrains.debugger.stepOver", "jetbrains.debugger.stepInto", "jetbrains.debugger.stepOut", "jetbrains.debugger.stop",
     },
 }
 
@@ -39,7 +39,7 @@ READ_ONLY_COMMANDS = {
     "unity": {"unity.status", "unity.hierarchy.list", "unity.selection.get", "unity.inspector.get"},
     "vscode": {"vscode.status", "vscode.workspace.info", "vscode.diagnostics", "vscode.tasks.list",
                "vscode.debug.status", "vscode.editor.active"},
-    "jetbrains": {"jetbrains.status", "jetbrains.run-configurations.list", "jetbrains.android.sdk", "android.adb.devices"},
+    "jetbrains": {"jetbrains.status", "jetbrains.run-configurations.list", "jetbrains.android.sdk", "android.adb.devices", "jetbrains.debugger.status"},
 }
 
 

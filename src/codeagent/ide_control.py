@@ -30,7 +30,9 @@ COMMANDS = {
     },
     "jetbrains": {
         "jetbrains.status", "jetbrains.run-configurations.list",
-        "jetbrains.run-configurations.run", "jetbrains.android.sdk", "android.adb.devices",\n        "jetbrains.debugger.status", "jetbrains.debugger.resume", "jetbrains.debugger.pause",\n        "jetbrains.debugger.stepOver", "jetbrains.debugger.stepInto", "jetbrains.debugger.stepOut", "jetbrains.debugger.stop",
+        "jetbrains.run-configurations.run", "jetbrains.android.sdk", "android.adb.devices",
+        "jetbrains.debugger.status", "jetbrains.debugger.resume", "jetbrains.debugger.pause",
+        "jetbrains.debugger.stepOver", "jetbrains.debugger.stepInto", "jetbrains.debugger.stepOut", "jetbrains.debugger.stop",
     },
 }
 
@@ -86,6 +88,9 @@ class IDEControlClient:
             "command": command,
             "arguments": json.dumps(arguments or {}) if ide == "unity" else (arguments or {}),
         }
+        encoded = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+        if len(encoded) > 64 * 1024:
+            raise ValueError("IDE command payload exceeds 64 KiB")
         try:
             async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
                 response = await client.post(
@@ -97,7 +102,9 @@ class IDEControlClient:
                 payload = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise IDEControlError(f"{ide} command transport failed: {exc}") from exc
-        if not isinstance(payload, dict):\n            raise IDEControlError("IDE adapter returned a non-object response")\n        if payload.get("id") != envelope["id"]:
+        if not isinstance(payload, dict):
+            raise IDEControlError("IDE adapter returned a non-object response")
+        if payload.get("id") != envelope["id"]:
             raise IDEControlError("IDE adapter response correlation ID mismatch")
         if payload.get("ok") is not True:
             raise IDEControlError(payload.get("error") or "IDE adapter rejected command")

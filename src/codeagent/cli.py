@@ -76,12 +76,12 @@ def worktree(action: str=typer.Argument(...),workspace: Path=typer.Option(Path.c
 
 @app.command()
 def patch(action: str=typer.Argument(...),workspace: Path=typer.Option(Path.cwd(),"--workspace","-w"),
-          patch_id: str=typer.Option("","--id"),diff_file: Path=typer.Option(...,"--diff-file"),
+          patch_id: str=typer.Option("","--id"),diff_file: Path|None=typer.Option(None,"--diff-file"),
           approve: bool=typer.Option(False,"--approve")):
     """Stage and preview unified diffs; apply requires --approve."""
     from .patch_engine import PatchEngine
     engine=PatchEngine(workspace)
-    if action=="stage": result=engine.stage(diff_file.read_text(encoding="utf-8"))
+    if action=="stage":\n        if diff_file is None: raise typer.BadParameter("--diff-file is required for stage")\n        result=engine.stage(diff_file.read_text(encoding="utf-8"))
     elif action=="preview": result=engine.preview(patch_id)
     elif action=="apply": result=engine.apply(patch_id,approved=approve)
     else: raise typer.BadParameter("action: stage|preview|apply")

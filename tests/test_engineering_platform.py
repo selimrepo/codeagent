@@ -241,8 +241,8 @@ def test_lsp_resolver_falls_back_cleanly_without_language_server(tmp_path, monke
 
 def test_semantic_receiver_inference_supports_kotlin_and_cpp():
     from codeagent.semantic_graph import SemanticCallGraph
-    inferred = SemanticCallGraph._receiver_types(
-        "val view: Widget = Widget()\\nWidget* nativeView;\\nvar goView Widget")
+    inferred = SemanticCallGraph._receiver_types(chr(10).join([
+        "val view: Widget = Widget()", "Widget* nativeView;", "var goView Widget"]))
     assert inferred["view"] == "Widget"
     assert inferred["nativeView"] == "Widget"
     assert inferred["goView"] == "Widget"

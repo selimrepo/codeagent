@@ -130,11 +130,11 @@ def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkey
             assert len({id(client) for client in pipeline.clients.values()}) == 5
             pending = await pipeline.run("Update a.txt", test_command="pytest -q")
             assert pending["phase"] == "awaiting_approval"
-            assert (Path(pending["worktree_path"]) / "a.txt").read_text() == "before\\n"
+            assert (Path(pending["worktree_path"]) / "a.txt").read_text() == "before" + chr(10)
             result = await pipeline.resume(pending["id"], approve_patch=True)
             assert result["phase"] == "completed"
             assert result["final_status"] == "approved_and_tested"
-            assert (Path(result["worktree_path"]) / "a.txt").read_text() == "after\\n"
+            assert (Path(result["worktree_path"]) / "a.txt").read_text() == "after" + chr(10)
         finally:
             await pipeline.close()
     import asyncio

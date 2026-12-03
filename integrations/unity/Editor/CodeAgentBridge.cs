@@ -202,6 +202,8 @@ namespace CodeAgent.Editor
                     return Hierarchy();
                 case "unity.selection.get":
                     return SelectionJson();
+                case "unity.inspector.get":
+                    return InspectorJson();
                 case "unity.selection.set":
                     RequireApproval("Changing editor selection");
                     return SetSelection(raw);
@@ -253,6 +255,46 @@ namespace CodeAgent.Editor
             for (var i = 0; i < t.childCount; i++) AddTree(t.GetChild(i), rows, depth + 1);
         }
         [Serializable] private sealed class NameValue { public string value; }
+
+        [Serializable] private sealed class InspectorField { public string component; public string property; public string type; public string value; }
+        [Serializable] private sealed class InspectorSnapshot { public string selected; public string[] components; public InspectorField[] fields; }
+        private static string InspectorJson()
+        {
+            var go = Selection.activeGameObject;
+            if (go == null) return JsonUtility.ToJson(new InspectorSnapshot { selected = "", components = new string[0], fields = new InspectorField[0] });
+            var componentNames = new List<string>();
+            var fields = new List<InspectorField>();
+            foreach (var component in go.GetComponents<Component>())
+            {
+                if (component == null) continue;
+                var typeName = component.GetType().FullName;
+                componentNames.Add(typeName);
+                var serialized = new SerializedObject(component);
+                var property = serialized.GetIterator();
+                var enterChildren = true;
+                while (property.NextVisible(enterChildren) && fields.Count < 500)
+                {
+                    enterChildren = false;
+                    if (property.name == "m_Script") continue;
+                    var value = "";
+                    switch (property.propertyType)
+                    {
+                        case SerializedPropertyType.Integer: value = property.longValue.ToString(); break;
+                        case SerializedPropertyType.Boolean: value = property.boolValue.ToString(); break;
+                        case SerializedPropertyType.Float: value = property.doubleValue.ToString(System.Globalization.CultureInfo.InvariantCulture); break;
+                        case SerializedPropertyType.String: value = property.stringValue; break;
+                        case SerializedPropertyType.Enum: value = property.enumDisplayNames.Length > property.enumValueIndex && property.enumValueIndex >= 0 ? property.enumDisplayNames[property.enumValueIndex] : property.enumValueIndex.ToString(); break;
+                        case SerializedPropertyType.ObjectReference: value = property.objectReferenceValue != null ? property.objectReferenceValue.name : ""; break;
+                        case SerializedPropertyType.Vector2: value = property.vector2Value.ToString(); break;
+                        case SerializedPropertyType.Vector3: value = property.vector3Value.ToString(); break;
+                        case SerializedPropertyType.Color: value = property.colorValue.ToString(); break;
+                        default: value = "<" + property.propertyType + ">"; break;
+                    }
+                    fields.Add(new InspectorField { component = typeName, property = property.propertyPath, type = property.propertyType.ToString(), value = value });
+                }
+            }
+            return JsonUtility.ToJson(new InspectorSnapshot { selected = go.name, components = componentNames.ToArray(), fields = fields.ToArray() });
+        }
 
         private static string SelectionJson()
         {

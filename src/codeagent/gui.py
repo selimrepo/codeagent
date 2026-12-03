@@ -464,11 +464,11 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         self._button(page, "Save runtime settings", lambda _b: self._save_fields(), True)
         server = self._card(page, "llama.cpp server control", "Launches a local llama-server with explicit arguments; no shell is used.")
         self.server_fields = {}
-        self.server_fields["binary"] = self._entry(server, "llama-server executable", self.env.get("CODEAGENT_LLAMA_SERVER", shutil.which("llama-server") or ""), placeholder="C:\\msys64\\ucrt64\\bin\\llama-server.exe")
-        self.server_fields["model"] = self._entry(server, "GGUF model file", self.env.get("CODEAGENT_LLAMA_MODEL", ""), placeholder="D:\\Models\\model.gguf")
-        self.server_fields["port"] = self._entry(server, "Port", self.env.get("CODEAGENT_LLAMA_PORT", "8080"))
-        self.server_fields["context"] = self._entry(server, "Context length", self.env.get("CODEAGENT_LLAMA_CONTEXT", "8192"))
-        self.server_fields["gpu_layers"] = self._entry(server, "GPU layers (-ngl)", self.env.get("CODEAGENT_LLAMA_GPU_LAYERS", "99"))
+        self.server_fields["binary"] = self._entry(server, "llama-server executable", self.env.get("CODEAGENT_LLAMA_SERVER", shutil.which("llama-server") or ""), "CODEAGENT_LLAMA_SERVER", placeholder="C:\\msys64\\ucrt64\\bin\\llama-server.exe")
+        self.server_fields["model"] = self._entry(server, "GGUF model file", self.env.get("CODEAGENT_LLAMA_MODEL", ""), "CODEAGENT_LLAMA_MODEL", placeholder="D:\\Models\\model.gguf")
+        self.server_fields["port"] = self._entry(server, "Port", self.env.get("CODEAGENT_LLAMA_PORT", "8080"), "CODEAGENT_LLAMA_PORT")
+        self.server_fields["context"] = self._entry(server, "Context length", self.env.get("CODEAGENT_LLAMA_CONTEXT", "8192"), "CODEAGENT_LLAMA_CONTEXT")
+        self.server_fields["gpu_layers"] = self._entry(server, "GPU layers (-ngl)", self.env.get("CODEAGENT_LLAMA_GPU_LAYERS", "99"), "CODEAGENT_LLAMA_GPU_LAYERS")
         server_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         server.append(server_actions)
         self._button(server_actions, "Start llama.cpp", self.start_model_server, True)
@@ -762,7 +762,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
             return
         for line in process.stdout:
             GLib.idle_add(self._append_live_log, "[llama-server] " + line.rstrip("\n"))
-        GLib.idle_add(self._server_exited, process.returncode)
+        return_code = process.wait()\n        GLib.idle_add(self._server_exited, return_code)
 
     def _server_exited(self, return_code):
         self.server_status.set_text(f"llama-server exited · code {return_code}")

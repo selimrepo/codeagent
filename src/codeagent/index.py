@@ -4,9 +4,8 @@ import hashlib
 import sqlite3
 from pathlib import Path
 
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", ".next"}
+SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", ".next", ".codeagent"}
 CODE_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".rs", ".go", ".cs", ".cpp", ".h", ".hpp", ".sql", ".yaml", ".yml", ".toml", ".md"}
-
 
 class CodeIndex:
     def __init__(self, workspace: Path, db_path: Path | None = None):
@@ -39,11 +38,12 @@ class CodeIndex:
         seen: set[str] = set()
         added = changed = skipped = 0
         for file in self.workspace.rglob("*"):
-            if not file.is_file() or file.suffix.lower() not in CODE_SUFFIXES:
+            if file.is_symlink() or not file.is_file() or file.suffix.lower() not in CODE_SUFFIXES:
                 continue
-            if any(part in SKIP_DIRS for part in file.relative_to(self.workspace).parts):
+            relative = file.relative_to(self.workspace)
+            if any(part in SKIP_DIRS for part in relative.parts):
                 continue
-            rel = file.relative_to(self.workspace).as_posix()
+            rel = relative.as_posix()
             seen.add(rel)
             try:
                 raw = file.read_bytes()

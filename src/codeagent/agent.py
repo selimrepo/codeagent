@@ -57,9 +57,31 @@ class Agent:
             response = await self.client.complete(messages, self.tools.specs())
             calls = response.get("tool_calls") or []
             if not calls:
-                answer = response.get("content") or "Model returned an empty response."
-                self.memory.add("task_completed", {"task": task, "report": answer[:8000]})
-                return answer
+                draft = response.get("content") or "Model returned an empty response."
+                review = await self.client.complete([
+                    {"role": "system", "content": "You are an independent code reviewer. Output VERDICT: APPROVE or VERDICT: REVISE on the first line, then concise evidence. Be skeptical and distinguish observed facts from assumptions."},
+                    {"role": "user", "content": f"Review the implementation and transcript. Check correctness, missing tests, regressions, and security. Use VERDICT: REVISE only if actionable changes are needed; otherwise VERDICT: APPROVE. Do not claim tests ran unless transcript proves it.\nTask: {task}\nPlan: {json.dumps(plan.model_dump(mode='json'), ensure_ascii=False)}\nTranscript: {json.dumps(messages[-30:], ensure_ascii=False)}\nAgent report: {draft}"}
+                ], [])
+                review_text = review.get("content") or "VERDICT: REVIEW_UNAVAILABLE"
+                if review_text.strip().upper().startswith("VERDICT: REVISE"):
+                    messages.append({"role": "assistant", "content": "Independent reviewer findings:\n" + review_text + "\nAddress actionable issues and rerun affected tests. Do not loop indefinitely."})
+                    for _ in range(min(4, self.settings.max_steps)):
+                        follow = await self.client.complete(messages, self.tools.specs())
+                        follow_calls = follow.get("tool_calls") or []
+                        if not follow_calls:
+                            draft = follow.get("content") or draft
+                            break
+                        messages.append(follow)
+                        for call in follow_calls:
+                            fn = call.get("function", {})
+                            try:
+                                output = self.tools.execute(fn.get("name", ""), fn.get("arguments", "{}"))
+                            except Exception as exc:
+                                output = f"TOOL_ERROR: {type(exc).__name__}: {exc}"
+                            messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "name": fn.get("name", ""), "content": output[:20000]})
+                final = draft + "\n\nIndependent review:\n" + review_text
+                self.memory.add("task_completed", {"task": task, "report": final[:8000]})
+                return final
             messages.append(response)
             for call in calls:
                 fn = call.get("function", {})
@@ -72,6 +94,7 @@ class Agent:
         return "Stopped at max_steps. Review tool evidence and continue with a narrower task."
 
     async def close(self) -> None:
+        self.tools.close()
         self.index.close()
         self.memory.close()
         await self.client.close()

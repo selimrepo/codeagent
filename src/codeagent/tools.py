@@ -16,6 +16,7 @@ class Tool:
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self._closers: list[Callable[[], None]] = []
     def register(self, tool: Tool) -> None:
         if tool.name in self._tools:
             raise ValueError(f"Duplicate tool: {tool.name}")
@@ -39,6 +40,10 @@ class ToolRegistry:
         if missing:
             raise PolicyError(f"Missing arguments: {sorted(missing)}")
         return tool.handler(**args)
+    def close(self) -> None:
+        for closer in reversed(self._closers):
+            closer()
+        self._closers.clear()
 
 def build_registry(workspace: Path, *, allow_write: bool = False, allow_shell: bool = False,
                    max_file_bytes: int = 500_000, sandbox_image: str = "codeagent-sandbox:py312",
@@ -48,13 +53,15 @@ def build_registry(workspace: Path, *, allow_write: bool = False, allow_shell: b
     sandbox = DockerSandbox(workspace, SandboxLimits(image=sandbox_image, memory=sandbox_memory, cpus=sandbox_cpus, timeout=sandbox_timeout))
     index = CodeIndex(workspace)
     memory = ProjectMemory(workspace)
+    registry._closers.extend([index.close, memory.close])
 
     def list_files(path: str = ".") -> str:
         target = resolve_workspace_path(workspace, path)
         if not target.is_dir():
             raise ValueError(f"Not a directory: {path}")
-        return "\n".join(("/" if p.is_dir() else "") + p.name for p in sorted(target.iterdir(), key=lambda p:p.name.lower())
-                          if p.name not in {".git", ".venv", "venv", "node_modules", "__pycache__", ".codeagent"})[:12000] or "Empty directory."
+        rows = [("/" if p.is_dir() else "") + p.name for p in sorted(target.iterdir(), key=lambda p:p.name.lower())
+                if p.name not in {".git", ".venv", "venv", "node_modules", "__pycache__", ".codeagent"}]
+        return "\n".join(rows[:500]) or "Empty directory."
 
     def read_file(path: str) -> str:
         target = resolve_workspace_path(workspace, path)
@@ -106,7 +113,10 @@ def build_registry(workspace: Path, *, allow_write: bool = False, allow_shell: b
     def index_repository() -> str:
         return json.dumps(index.index(), ensure_ascii=False)
     def search_code(query: str, limit: int = 20) -> str:
-        return json.dumps(index.search(query, limit), ensure_ascii=False)
+        try:
+            return json.dumps(index.search(query, limit), ensure_ascii=False)
+        except Exception as exc:
+            return f"Search query rejected: {type(exc).__name__}: {exc}"
     def list_symbols(limit: int = 200) -> str:
         return json.dumps(index.symbols(limit), ensure_ascii=False)
     def remember(note: str) -> str:

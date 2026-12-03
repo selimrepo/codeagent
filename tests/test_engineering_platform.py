@@ -74,3 +74,71 @@ def test_tree_sitter_indexes_python_symbols_and_calls(tmp_path):
     assert idx.index()["deleted"]==1
     assert idx.symbols()==[]
     idx.close()
+
+
+def test_semantic_graph_resolves_cross_file_receiver_type(tmp_path):
+    from codeagent.semantic_graph import SemanticCallGraph
+    (tmp_path / "widget.py").write_text(
+        "class Widget:\n    def run(self):\n        return 1\n", encoding="utf-8")
+    (tmp_path / "client.py").write_text(
+        "from widget import Widget\ndef invoke():\n    obj = Widget()\n    obj.run()\n", encoding="utf-8")
+    graph = SemanticCallGraph(tmp_path)
+    stats = graph.index()
+    edges = graph.calls("run")
+    assert stats["resolved"] >= 1
+    assert any(edge["target_path"] == "widget.py" and edge["resolution"] == "resolved" for edge in edges)
+    graph.close()
+
+
+def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkeypatch):
+    from codeagent.config import Settings
+    import codeagent.engineering as engineering
+
+    root = repo(tmp_path)
+    (root / "a.txt").write_text("before\\n", encoding="utf-8")
+    git(root, "add", "a.txt")
+    git(root, "commit", "-m", "baseline")
+
+    class FakeClient:
+        def __init__(self, base_url, api_key, model, timeout):
+            self.model = model
+        async def complete(self, messages, tools):
+            if self.model == "architect":
+                return {"content": "Change a.txt while preserving API."}
+            if self.model == "developer":
+                return {"content": "diff --git a/a.txt b/a.txt\\n--- a/a.txt\\n+++ b/a.txt\\n@@ -1 +1 @@\\n-before\\n+after\\n"}
+            if self.model == "tester":
+                return {"content": "TEST_VERDICT: PASS\\nObserved test command passed."}
+            if self.model == "reviewer":
+                return {"content": "VERDICT: APPROVE\\nPatch is minimal and tests passed."}
+            return {"content": "No defect."}
+        async def close(self):
+            return None
+
+    class FakeSandbox:
+        def __init__(self, workspace, limits):
+            self.workspace = workspace
+        def run(self, command):
+            assert command == "pytest -q"
+            return "exit_code=0\\n2 passed"
+
+    monkeypatch.setattr(engineering, "ChatClient", FakeClient)
+    monkeypatch.setattr(engineering, "DockerSandbox", FakeSandbox)
+    settings = Settings(workspace=root, allow_write=True, allow_shell=True,
+        model="fallback", architect_model="architect", developer_model="developer",
+        tester_model="tester", reviewer_model="reviewer", debugger_model="debugger")
+    async def scenario():
+        pipeline = engineering.EngineeringPipeline(settings)
+        try:
+            assert len({id(client) for client in pipeline.clients.values()}) == 5
+            pending = await pipeline.run("Update a.txt", test_command="pytest -q")
+            assert pending["phase"] == "awaiting_approval"
+            assert (Path(pending["worktree_path"]) / "a.txt").read_text() == "before\\n"
+            result = await pipeline.resume(pending["id"], approve_patch=True)
+            assert result["phase"] == "completed"
+            assert result["final_status"] == "approved_and_tested"
+            assert (Path(result["worktree_path"]) / "a.txt").read_text() == "after\\n"
+        finally:
+            await pipeline.close()
+    import asyncio
+    asyncio.run(scenario())

@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Any
 
 LANGUAGES = {
-    ".py":"python", ".java":"java", ".kt":"kotlin", ".kts":"kotlin",
-    ".cpp":"cpp", ".cc":"cpp", ".cxx":"cpp", ".h":"cpp", ".hpp":"cpp",
+    ".py":"python", ".c":"c", ".java":"java", ".kt":"kotlin", ".kts":"kotlin",
+    ".cpp":"cpp", ".cc":"cpp", ".cxx":"cpp", ".h":"cpp", ".hpp":"cpp", ".mm":"cpp",
     ".rs":"rust", ".cs":"c_sharp", ".ts":"typescript", ".tsx":"tsx",
     ".js":"javascript", ".jsx":"javascript", ".go":"go", ".rb":"ruby",
-    ".php":"php", ".swift":"swift", ".scala":"scala",
+    ".php":"php", ".swift":"swift", ".scala":"scala", ".dart":"dart", ".sh":"bash", ".m":"objc", ".sql":"sql",
 }
 SKIP = {".git",".venv","venv","node_modules","target","build","dist",".codeagent"}
 FUNCTION_TYPES = {"function_definition","function_declaration","method_definition","method_declaration",

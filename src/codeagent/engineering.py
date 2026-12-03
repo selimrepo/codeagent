@@ -164,7 +164,11 @@ class EngineeringPipeline:
         return self._public_state(state) | {"message": "Patch staged. Inspect the preview, then resume with explicit --approve-patch."}
 
     async def resume(self, run_id: str, *, approve_patch: bool = False) -> dict[str, Any]:
+        if not self.settings.allow_write:
+            raise PermissionError("Resuming requires --allow-write.")
         state = self._load(run_id)
+        if state.get("test_command") and not self.settings.allow_shell:
+            raise PermissionError("This run has tests configured; resume requires --allow-shell.")
         if state["phase"] != "awaiting_approval":
             raise ValueError(f"Run is not awaiting approval: {state['phase']}")
         if not approve_patch:

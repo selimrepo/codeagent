@@ -16,6 +16,7 @@ class ChatClient:
         self, base_url: str, api_key: str, model: str, timeout: float = 120.0,
         *, temperature: float = 0.1, max_tokens: int = 4096, top_p: float = 0.95,
         semaphore: asyncio.Semaphore | None = None,
+        global_semaphore: asyncio.Semaphore | None = None,
     ):
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
@@ -23,6 +24,7 @@ class ChatClient:
         self.max_tokens = max_tokens
         self.top_p = top_p
         self.semaphore = semaphore
+        self.global_semaphore = global_semaphore
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=min(timeout, 15.0)),
@@ -38,11 +40,16 @@ class ChatClient:
         if tools:
             payload.update({"tools": tools, "tool_choice": "auto"})
         try:
-            if self.semaphore is None:
-                response = await self.client.post(self.url, json=payload)
-            else:
+            async def send() -> httpx.Response:
+                if self.semaphore is None:
+                    return await self.client.post(self.url, json=payload)
                 async with self.semaphore:
-                    response = await self.client.post(self.url, json=payload)
+                    return await self.client.post(self.url, json=payload)
+            if self.global_semaphore is None:
+                response = await send()
+            else:
+                async with self.global_semaphore:
+                    response = await send()
             response.raise_for_status()
             data = response.json()
             choices = data.get("choices") or []

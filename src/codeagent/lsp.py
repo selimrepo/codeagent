@@ -39,7 +39,7 @@ class LSPClient:
         self.responses: queue.Queue[dict] = queue.Queue()
         self.write_lock = threading.Lock()
         self.next_id = 1
-        self.opened: set[Path] = set()
+        self.documents: dict[Path, tuple[int, str]] = {}
         self.reader = threading.Thread(target=self._read_loop, daemon=True)
         self.reader.start()
         root_uri = self.workspace.as_uri()
@@ -116,11 +116,20 @@ class LSPClient:
         column = lines[line].find(name)
         if column < 0:
             return []
-        if path not in self.opened:
+        previous = self.documents.get(path)
+        if previous is None:
+            version = 1
             self._notify("textDocument/didOpen", {
                 "textDocument": {"uri": path.as_uri(), "languageId": LANGUAGE_IDS.get(language, language),
-                                 "version": 1, "text": source}})
-            self.opened.add(path)
+                                 "version": version, "text": source}})
+        elif previous[1] != source:
+            version = previous[0] + 1
+            self._notify("textDocument/didChange", {
+                "textDocument": {"uri": path.as_uri(), "version": version},
+                "contentChanges": [{"text": source}]})
+        else:
+            version = previous[0]
+        self.documents[path] = (version, source)
         result = self._request("textDocument/definition", {
             "textDocument": {"uri": path.as_uri()},
             "position": {"line": line, "character": column}})

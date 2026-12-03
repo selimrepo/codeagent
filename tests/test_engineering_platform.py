@@ -219,3 +219,29 @@ def test_mcp_stdio_initialize_and_semantic_tools(tmp_path, monkeypatch):
     assert responses[0]["result"]["serverInfo"]["name"] == "codeagent"
     names = {item["name"] for item in responses[1]["result"]["tools"]}
     assert {"find_semantic_calls", "create_task_worktree", "stage_patch", "start_engineering_task", "engineering_status"} <= names
+
+
+def test_evaluation_does_not_report_unmeasured_regressions_as_zero(tmp_path):
+    engine = EvaluationEngine(tmp_path)
+    engine.record(task="unmeasured", agent="reviewer", success=True, regressions=None)
+    report = engine.report("reviewer")
+    assert report["regression_rate"] is None
+    assert report["measured_regression_runs"] == 0
+    engine.close()
+
+
+def test_lsp_resolver_falls_back_cleanly_without_language_server(tmp_path, monkeypatch):
+    from codeagent.lsp import LSPResolver
+    monkeypatch.delenv("CODEAGENT_LSP_PYTHON", raising=False)
+    resolver = LSPResolver(tmp_path)
+    assert resolver.resolve("python", tmp_path / "missing.py", 1, "target()") == []
+    resolver.close()
+
+
+def test_semantic_receiver_inference_supports_kotlin_and_cpp():
+    from codeagent.semantic_graph import SemanticCallGraph
+    inferred = SemanticCallGraph._receiver_types(
+        "val view: Widget = Widget()\\nWidget* nativeView;\\nvar goView Widget")
+    assert inferred["view"] == "Widget"
+    assert inferred["nativeView"] == "Widget"
+    assert inferred["goView"] == "Widget"

@@ -174,8 +174,7 @@ def engineering(action: str = typer.Argument(..., help="run|resume"),
             if action == "run":
                 if not task:
                     raise typer.BadParameter("Task text is required for run")
-                return await pipeline.run(task, approve_patch=approve_patch,
-                    test_command=test_command, max_iterations=max_iterations)
+                return await pipeline.run(task, test_command=test_command, max_iterations=max_iterations)
             if action == "resume":
                 if not run_id:
                     raise typer.BadParameter("--id is required for resume")

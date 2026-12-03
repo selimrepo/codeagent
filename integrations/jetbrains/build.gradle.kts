@@ -24,6 +24,5 @@ kotlin { jvmToolchain(21) }
 tasks {
     patchPluginXml {
         sinceBuild.set("242")
-        untilBuild.set provider { null }
     }
 }

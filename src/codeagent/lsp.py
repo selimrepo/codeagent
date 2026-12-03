@@ -121,7 +121,7 @@ class LSPClient:
         if line < 0 or line >= len(lines):
             return []
         name = callee.rsplit(".", 1)[-1]
-        column = lines[line].find(name)
+        column = lines[line].rfind(name)
         if column < 0:
             return []
         previous = self.documents.get(path)

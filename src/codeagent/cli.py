@@ -144,6 +144,24 @@ def orchestrate(action: str = typer.Argument(...), workspace: Path = typer.Optio
         engine.close()
 
 @app.command()
+def eval_record(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
+                task: str = typer.Option(..., "--task"), agent: str = typer.Option(..., "--agent"),
+                success: bool = typer.Option(False, "--success/--failure"),
+                tests_passed: int = typer.Option(0, min=0), tests_failed: int = typer.Option(0, min=0),
+                coverage: float | None = typer.Option(None, min=0, max=100),
+                regressions: int = typer.Option(0, min=0), duration: float = typer.Option(0.0, min=0)):
+    """Record measured run outcomes; provide only metrics backed by actual evidence."""
+    from .evaluation import EvaluationEngine
+    engine = EvaluationEngine(workspace / ".codeagent")
+    try:
+        result = engine.record(task=task, agent=agent, success=success, tests_passed=tests_passed,
+                               tests_failed=tests_failed, coverage=coverage, regressions=regressions,
+                               duration=duration)
+        console.print_json(json.dumps(result, ensure_ascii=False))
+    finally:
+        engine.close()
+
+@app.command()
 def eval_report(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
                 agent: str = typer.Option("", "--agent")):
     from .evaluation import EvaluationEngine

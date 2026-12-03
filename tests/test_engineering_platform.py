@@ -196,3 +196,21 @@ def test_engineering_pipeline_debugger_repair_requires_second_approval(tmp_path,
             await pipeline.close()
     import asyncio
     asyncio.run(scenario())
+
+
+def test_mcp_stdio_initialize_and_semantic_tools(tmp_path, monkeypatch):
+    import json
+    from io import StringIO
+    import codeagent.mcp_server as server
+    requests = [
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
+        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    ]
+    output = StringIO()
+    monkeypatch.setattr(server.sys, "stdin", StringIO("\\n".join(requests) + "\\n"))
+    monkeypatch.setattr(server.sys, "stdout", output)
+    server.serve(tmp_path)
+    responses = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert responses[0]["result"]["serverInfo"]["name"] == "codeagent"
+    names = {item["name"] for item in responses[1]["result"]["tools"]}
+    assert {"find_semantic_calls", "create_task_worktree", "stage_patch"} <= names

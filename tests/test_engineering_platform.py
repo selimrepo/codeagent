@@ -213,4 +213,4 @@ def test_mcp_stdio_initialize_and_semantic_tools(tmp_path, monkeypatch):
     responses = [json.loads(line) for line in output.getvalue().splitlines()]
     assert responses[0]["result"]["serverInfo"]["name"] == "codeagent"
     names = {item["name"] for item in responses[1]["result"]["tools"]}
-    assert {"find_semantic_calls", "create_task_worktree", "stage_patch"} <= names
+    assert {"find_semantic_calls", "create_task_worktree", "stage_patch", "start_engineering_task", "engineering_status"} <= names

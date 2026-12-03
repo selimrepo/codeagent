@@ -143,9 +143,23 @@ codeagent-gui
 
 The installer uses Ubuntu's system GTK4/PyGObject packages and creates a virtual environment with `--system-site-packages`, which is the reliable way to expose distro-provided GI bindings to Python.
 
-### Windows
+### Windows 10/11 (native GTK4, no WSL required)
 
-The supported GTK4 route on Windows is WSL2 Ubuntu with WSLg. Run `powershell -ExecutionPolicy Bypass -File scripts/install_gui_windows.ps1`, clone the repository inside the WSL Linux filesystem, then execute `bash scripts/install_gui_linux.sh`. A native Windows PyGObject/GTK runtime is not installed automatically by pip and is not claimed to be supported by this installer.
+The Windows desktop build uses the MSYS2 UCRT64 Python + GTK4 + PyGObject runtime. From a PowerShell window in the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install_gui_windows.ps1
+```
+
+The installer installs MSYS2 through WinGet if it is not already present, installs the UCRT64 GTK4/PyGObject packages, installs CodeAgent into that Python environment and verifies that GTK can be imported. Start the application with:
+
+```powershell
+scripts\\run_gui_windows.cmd
+```
+
+For an existing custom MSYS2 installation, set `$env:MSYS2_ROOT` before running either script. The native launcher stores the selected workspace under `%APPDATA%\\CodeAgent\\desktop.json`; you do not need to launch the UI from the project directory each time. Windows Defender SmartScreen or organizational policy may ask for confirmation when WinGet installs MSYS2. The installer does not download model weights or launch llama-server automatically.
+
+WSL2 + WSLg remains an optional alternative; it is no longer the only supported Windows route.
 
 ### First-run flow
 

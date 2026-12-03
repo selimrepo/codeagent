@@ -116,9 +116,27 @@ Tree-sitter provides syntax and source locations; it cannot infer full types by 
 
 
 
-## GTK4 desktop application
+## Desktop application
 
-CodeAgent includes an optional GTK4/PyGObject desktop control center. It provides a first-run wizard (prerequisite checks, workspace selection, five-role endpoint/model configuration and endpoint validation), a live overview, model diagnostics, engineering task launch, run status, explicit patch-approval confirmation and runtime concurrency settings.
+CodeAgent provides a desktop control center with a platform-native frontend:
+- **Windows 10/11:** native Tkinter UI. No MSYS2, GTK4, or PyGObject.
+- **Linux:** GTK4/PyGObject UI (Ubuntu 24.04+ recommended).
+
+### Windows 10/11 — standalone, no Python installation required
+
+Download and extract the `CodeAgent-Windows-Standalone` artifact from the latest successful [GitHub Actions CI run](https://github.com/selimrepo/codeagent/actions/workflows/ci.yml). Keep both files in the same directory:
+- `CodeAgentDesktop.exe` — desktop application
+- `codeagent.exe` — companion CLI used by desktop task operations
+
+Double-click `CodeAgentDesktop.exe`. No MSYS2, GTK runtime, Python, or separate installer is needed. llama.cpp and GGUF model files remain separately installed/provided by the operator.
+
+To build the standalone package yourself from a Windows machine with Python 3.12+:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
+```
+
+The executables are written to `dist\\CodeAgentDesktop.exe` and `dist\\codeagent.exe`. For source mode, install the project with `pip install -e .` and launch `scripts\\run_gui_windows.cmd`. The source-mode installer checks that the official Windows Python distribution includes Tcl/Tk.
 
 ### Linux (Ubuntu 24.04+ recommended)
 
@@ -126,53 +144,13 @@ GTK4/PyGObject are native system dependencies. From the repository root:
 
 ```bash
 bash scripts/install_gui_linux.sh
-```
-
-Launch later with:
-
-```bash
 bash scripts/run_gui.sh
 ```
 
-Or install the optional extra into an existing environment:
+Or install the project into an existing environment with `pip install -e .` and run `codeagent-gui`. The Linux installer uses distro GTK4/PyGObject packages and a virtual environment with `--system-site-packages`.
 
-```bash
-pip install -e .
-codeagent-gui
-```
+### Desktop capabilities
 
-The installer uses Ubuntu's system GTK4/PyGObject packages and creates a virtual environment with `--system-site-packages`, which is the reliable way to expose distro-provided GI bindings to Python.
+The desktop app provides five independent role model profiles, endpoint probing, engineering task launch/status, patch preview and explicit human approval, llama.cpp server controls, streamed process logs, persisted workflow-state visualization, GPU telemetry and supported cumulative token metrics. It uses the same CodeAgent CLI and orchestration engine as terminal users.
 
-### Windows 10/11 (native GTK4, no WSL required)
-
-The Windows desktop build uses the MSYS2 UCRT64 Python + GTK4 + PyGObject runtime. From a PowerShell window in the repository root:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_gui_windows.ps1
-```
-
-The installer installs MSYS2 through WinGet if it is not already present, installs the UCRT64 GTK4/PyGObject packages, installs CodeAgent into that Python environment and verifies that GTK can be imported. Start the application with:
-
-```powershell
-scripts\run_gui_windows.cmd
-```
-
-For an existing custom MSYS2 installation, set `$env:MSYS2_ROOT` before running either script. The native launcher stores the selected workspace under `%APPDATA%\CodeAgent\desktop.json`; you do not need to launch the UI from the project directory each time. Windows Defender SmartScreen or organizational policy may ask for confirmation when WinGet installs MSYS2. The installer does not download model weights or launch llama-server automatically.
-
-WSL2 + WSLg remains an optional alternative; it is no longer the only supported Windows route.
-
-### First-run flow
-
-1. Check Python, Git, Docker and llama.cpp server availability (Docker and llama.cpp checks are informational until those capabilities are used).
-2. Select the project workspace.
-3. Configure default and per-role OpenAI-compatible endpoint/model IDs.
-4. Probe all five `/v1/models` endpoints and save the private workspace `.env`.
-5. Launch tasks, inspect run state and patch preview, then explicitly approve before applying a patch to the isolated worktree.
-
-The UI does not silently download large GGUF model files or launch arbitrary model binaries. Install llama.cpp and acquire model files from sources you trust; start each server yourself, then enter its API endpoint and advertised model ID in Model Profiles. Example:
-
-```bash
-llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 16384 -ngl 99
-```
-
-The desktop app invokes the same CodeAgent CLI and pipeline as terminal users. Long-running work is executed off the GTK main thread. The patch approval dialog is an explicit human gate; task runs still use isolated Git worktrees and Docker sandbox policy from the core engine.
+The Windows build is packaged as two standalone executables. The Linux GTK4 implementation remains available and unchanged. GGUF model downloads are not automated, and the llama-server process binds to loopback by default.

@@ -95,7 +95,7 @@ class EngineeringPipeline:
                 json.dumps(semantic.calls(symbol, limit), ensure_ascii=False))[1]))
 
         from .ide_control import IDEControlClient
-        ide = IDEControlClient()
+        ide_client = IDEControlClient()
         ide_schema = {"type": "object", "additionalProperties": False,
                       "properties": {"ide": {"type": "string", "enum": ["unity", "vscode", "jetbrains"]}},
                       "required": ["ide"]}
@@ -104,10 +104,10 @@ class EngineeringPipeline:
                                          "command": {"type": "string"}, "arguments": {"type": "object", "default": {}}},
                           "required": ["ide", "command"]}
         self.tools.register(Tool("ide_health", "Inspect the connected IDE adapter and its advertised capabilities.",
-            ide_schema, lambda ide_name: json.dumps(asyncio.run(ide.health(ide_name)), ensure_ascii=False)))
+            ide_schema, lambda ide: json.dumps(asyncio.run(ide_client.health(ide)), ensure_ascii=False)))
         self.tools.register(Tool("ide_command", "Run an allowlisted IDE command. Read-only inspection is default; mutations require operator --allow-write and adapter-specific approval.",
-            command_schema, lambda ide_name, command, arguments=None: json.dumps(
-                asyncio.run(ide.execute(ide_name, command, arguments or {}, allow_mutations=self.settings.allow_write)),
+            command_schema, lambda ide, command, arguments=None: json.dumps(
+                asyncio.run(ide_client.execute(ide, command, arguments or {}, allow_mutations=self.settings.allow_write)),
                 ensure_ascii=False)))
 
     async def _ask(self, role: str, prompt: str) -> str:

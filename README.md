@@ -65,3 +65,41 @@ Android Studio and Unity integrations can use any MCP client/bridge that launche
 
 ## Security and honest limitations
 Docker is not a VM boundary; use rootless Docker or a disposable VM for hostile repositories. Worktrees isolate task changes from the primary checkout but do not sandbox code. Network-disabled Docker execution requires dependencies to be preloaded. Tree-sitter edges are syntactic and do not resolve overloads or dynamic dispatch. Role orchestration persists distinct role tasks; it does not automatically mean five independently hosted models. Coverage and regression metrics must be supplied from actual test/baseline evidence.
+
+## Autonomous engineering lifecycle (v0.4)
+
+The engineering pipeline gives each role a separate model client and a fresh, role-specific conversation. You can route roles to different OpenAI-compatible model names:
+
+```powershell
+$env:CODEAGENT_ARCHITECT_MODEL = "reasoning-model"
+$env:CODEAGENT_DEVELOPER_MODEL = "coding-model"
+$env:CODEAGENT_TESTER_MODEL = "reasoning-model"
+$env:CODEAGENT_REVIEWER_MODEL = "review-model"
+$env:CODEAGENT_DEBUGGER_MODEL = "reasoning-model"
+```
+
+Unset role model variables fall back to `CODEAGENT_MODEL`. Separate clients/conversations isolate role context; model weights may still be the same if all variables resolve to the same model.
+
+Start a task. This creates a dedicated Git worktree, indexes its symbols/calls, sends repository context to Architect and Developer, and stages a unified diff. It does not modify the task worktree yet:
+
+```powershell
+codeagent engineering run "Refactor the rendering pipeline" --workspace D:\\MyProject --allow-write --allow-shell --test-command "pytest -q"
+```
+
+Inspect the returned `patch_preview`, then explicitly approve that staged patch:
+
+```powershell
+codeagent engineering resume --workspace D:\\MyProject --id RUN_ID --approve-patch --allow-write --allow-shell
+```
+
+After approval, CodeAgent applies the patch in the isolated worktree, checkpoints it, runs the requested allowlisted test command inside Docker, and runs Tester and Reviewer concurrently with separate model contexts. Failed gates route through Debugger and a new Developer task. Each corrective patch is staged for a fresh human approval. The task remains in its worktree for inspection; it is not silently merged into the primary checkout.
+
+Build the cross-file call graph:
+
+```powershell
+codeagent semantic-graph --workspace D:\\MyProject --symbol Render
+```
+
+The graph resolves simple cross-file imports and receiver types and labels edges as resolved, ambiguous or unresolved with confidence. It is a conservative Tree-sitter static-analysis layer, not full compiler type inference: overload resolution, generic substitution, virtual dispatch, reflection, macros and dynamic language semantics can remain unresolved. Unknown calls are not guessed.
+
+The automated lifecycle requires both `--allow-write` and explicit `--approve-patch` on resume. Test execution additionally requires `--allow-shell`, an available Docker daemon, and the prebuilt sandbox image. No network is available inside the test container. Use disposable worktrees/VMs for untrusted code; Docker shares the host kernel.

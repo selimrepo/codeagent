@@ -729,6 +729,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         grid.attach(summary, 0, 1, 5, 1)
 
     def start_model_server(self, _button):
+        self._save_fields()
         if self.server_process and self.server_process.poll() is None:
             self._notify("A server started by this window is already running.")
             return

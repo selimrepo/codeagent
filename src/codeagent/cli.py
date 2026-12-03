@@ -220,5 +220,18 @@ def eval_report(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
     finally:
         engine.close()
 
+@app.command()
+def models():
+    """Probe the five configured OpenAI-compatible model endpoints."""
+    from .model_profiles import probe_all
+    try:
+        results = asyncio.run(probe_all(Settings()))
+    except (ValueError, RuntimeError) as exc:
+        console.print(f"[red]Model profile error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    console.print_json(json.dumps({"profiles": results}, ensure_ascii=False))
+    if not all(item["ok"] and item.get("model_visible", True) for item in results):
+        raise typer.Exit(code=1)
+
 if __name__ == "__main__":
     app()

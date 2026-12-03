@@ -10,6 +10,7 @@ from typing import Any
 from .config import Settings
 from .evaluation import EvaluationEngine
 from .llm import ChatClient
+from .model_profiles import profile_for
 from .orchestrator import MultiAgentOrchestrator
 from .patch_engine import PatchEngine
 from .sandbox import DockerSandbox, SandboxLimits
@@ -26,7 +27,7 @@ ROLE_PROMPTS = {
 }
 
 class EngineeringPipeline:
-    """Runs five isolated model conversations over one persisted task lifecycle."""
+    """Runs five role-isolated models with per-role profiles and endpoint admission control."""
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -37,11 +38,20 @@ class EngineeringPipeline:
         self.orchestrator = MultiAgentOrchestrator(self.root / ".codeagent")
         self.evaluation = EvaluationEngine(self.root / ".codeagent")
         self.tools = None
-        self.clients = {
-            role: ChatClient(settings.base_url, settings.api_key,
-                getattr(settings, f"{role}_model") or settings.model, settings.request_timeout)
-            for role in ROLE_PROMPTS
-        }
+        self.profiles = {role: profile_for(settings, role) for role in ROLE_PROMPTS}
+        # Clients sharing a llama-server endpoint share one limiter. This prevents
+        # concurrent Tester/Reviewer requests from overcommitting a single GPU.
+        endpoint_limits: dict[str, asyncio.Semaphore] = {}
+        global_limit = asyncio.Semaphore(settings.global_max_parallel_requests)
+        self.clients = {}
+        for role, profile in self.profiles.items():
+            key = profile.base_url.rstrip("/").casefold()
+            limiter = endpoint_limits.setdefault(
+                key, asyncio.Semaphore(profile.max_parallel_requests))
+            self.clients[role] = ChatClient(
+                profile.base_url, profile.api_key, profile.model, profile.timeout,
+                temperature=profile.temperature, max_tokens=profile.max_tokens,
+                top_p=profile.top_p, semaphore=limiter, global_semaphore=global_limit)
 
     async def close(self) -> None:
         await asyncio.gather(*(client.close() for client in self.clients.values()))
@@ -211,6 +221,7 @@ class EngineeringPipeline:
             "phase": "planning", "created": time.time(), "test_command": test_command,
             "max_iterations": max(1, min(max_iterations, 4)), "iteration": 0,
             "role_tasks": {x["role"]: x["id"] for x in (architect, developer, tester, reviewer, debugger)},
+            "model_profiles": {role: profile.public_dict() for role, profile in self.profiles.items()},
             "evidence": [], "patch_id": None, "approved": False,
         }
         self._save(state)
@@ -220,7 +231,7 @@ class EngineeringPipeline:
         plan = await self._ask("architect", context + "Produce architecture plan, impacted files, constraints and acceptance criteria.")
         self.evaluation.record(task=task, agent="architect", success=bool(plan),
             duration=time.monotonic() - role_started, regressions=None,
-            metadata={"run_id": run_id, "role_task_id": architect["id"]})
+            metadata={"run_id": run_id, "role_task_id": architect["id"], "model": self.profiles["architect"].model})
         self._transition(architect, "succeeded", {"plan": plan[:12000]})
         state["plan"] = plan
         self._transition(developer, "running")
@@ -229,7 +240,8 @@ class EngineeringPipeline:
         diff = self._diff_only(diff_text)
         self.evaluation.record(task=task, agent="developer", success=True,
             duration=time.monotonic() - role_started, regressions=None,
-            metadata={"run_id": run_id, "role_task_id": developer["id"], "patch_bytes": len(diff.encode())})
+            metadata={"run_id": run_id, "role_task_id": developer["id"], "patch_bytes": len(diff.encode()),
+                      "model": self.profiles["developer"].model})
         self._transition(developer, "succeeded", {"diff_bytes": len(diff.encode())})
         patch_engine = PatchEngine(Path(wt["path"]), state_dir=self.state_dir / run_id / "patches")
         staged = patch_engine.stage(diff)
@@ -249,7 +261,8 @@ class EngineeringPipeline:
                     role_states[role] = {"id": task_id, "status": item["status"], "attempts": item["attempts"]}
                 except KeyError:
                     continue
-        return self._public_state(state) | {"role_states": role_states, "plan": state.get("plan", "")}
+        return self._public_state(state) | {"role_states": role_states, "plan": state.get("plan", ""),
+            "model_profiles": state.get("model_profiles", {})}
 
     async def resume(self, run_id: str, *, approve_patch: bool = False) -> dict[str, Any]:
         if not self.settings.allow_write:
@@ -296,14 +309,11 @@ class EngineeringPipeline:
         test_task = self.orchestrator.get(tester["id"])
         review_task = self.orchestrator.get(reviewer["id"])
         if test_task["status"] != "queued":
-            test_task = self._role_task(
-                "tester", f"Test iteration {state['iteration'] + 1}: {task}", [developer_id])
+            test_task = self._role_task("tester", f"Test iteration {state['iteration'] + 1}: {task}", [developer_id])
         if review_task["status"] != "queued":
-            review_task = self._role_task(
-                "reviewer", f"Review iteration {state['iteration'] + 1}: {task}", [developer_id])
+            review_task = self._role_task("reviewer", f"Review iteration {state['iteration'] + 1}: {task}", [developer_id])
         if debugger["status"] != "queued":
-            debugger = self._role_task(
-                "debugger", f"Debug iteration {state['iteration'] + 1}: {task}",
+            debugger = self._role_task("debugger", f"Debug iteration {state['iteration'] + 1}: {task}",
                 [test_task["id"], review_task["id"]])
         state["role_tasks"]["tester"] = test_task["id"]
         state["role_tasks"]["reviewer"] = review_task["id"]
@@ -321,94 +331,57 @@ class EngineeringPipeline:
             f"\nTest evidence:\n{sandbox_result}"
             "\nInspect changed files with read-only tools. Approve only if code quality and evidence are sufficient.")
         parallel_started = time.monotonic()
-        test_text, review_text = await asyncio.gather(
-            self._ask("tester", test_prompt),
-            self._ask("reviewer", review_prompt))
+        test_text, review_text = await asyncio.gather(self._ask("tester", test_prompt), self._ask("reviewer", review_prompt))
         parallel_duration = time.monotonic() - parallel_started
         test_pass = exit_ok and test_text.startswith("TEST_VERDICT: PASS")
         review_pass = review_text.startswith("VERDICT: APPROVE")
 
         self._transition(test_task, "succeeded" if test_pass else "failed", {
-            "sandbox_exit_zero": exit_ok, "assessment": test_text[:8000],
-            "raw": sandbox_result[-12000:]})
-        self._transition(review_task, "succeeded" if review_pass else "failed",
-                         {"assessment": review_text[:10000]})
-        state["evidence"].append({
-            "test": test_text, "review": review_text, "sandbox": sandbox_result[-12000:]})
+            "sandbox_exit_zero": exit_ok, "assessment": test_text[:8000], "raw": sandbox_result[-12000:]})
+        self._transition(review_task, "succeeded" if review_pass else "failed", {"assessment": review_text[:10000]})
+        state["evidence"].append({"test": test_text, "review": review_text, "sandbox": sandbox_result[-12000:]})
         state["iteration"] += 1
-        self.evaluation.record(
-            task=task, agent="tester", success=test_pass,
-            tests_passed=1 if exit_ok else 0,
-            tests_failed=1 if state["test_command"] and not exit_ok else 0,
-            duration=test_duration, regressions=None,
-            metadata={"run_id": state["id"], "iteration": state["iteration"],
-                      "command": state["test_command"], "sandbox_exit_zero": exit_ok,
-                      "gate_passed": test_pass})
-        self.evaluation.record(
-            task=task, agent="reviewer", success=review_pass,
+        self.evaluation.record(task=task, agent="tester", success=test_pass,
+            tests_passed=1 if exit_ok else 0, tests_failed=0 if exit_ok else 1,
+            duration=test_duration + parallel_duration, regressions=None,
+            metadata={"run_id": state["id"], "iteration": state["iteration"], "model": self.profiles["tester"].model})
+        self.evaluation.record(task=task, agent="reviewer", success=review_pass,
             duration=parallel_duration, regressions=None,
-            metadata={"run_id": state["id"], "iteration": state["iteration"],
-                      "verdict": review_text[:2000], "duration_type": "parallel_gate_window"})
-
+            metadata={"run_id": state["id"], "iteration": state["iteration"], "model": self.profiles["reviewer"].model})
+        state["approved"] = False
         if test_pass and review_pass:
             state["phase"] = "completed"
             state["final_status"] = "approved_and_tested"
-            state["worktree_head"] = checkpoint["commit"]
-            state["iteration_duration"] = time.monotonic() - iteration_started
+            state["duration"] = time.monotonic() - iteration_started
             self._save(state)
             return self._public_state(state)
         if state["iteration"] >= state["max_iterations"]:
-            state["phase"] = "needs_attention"
-            state["final_status"] = "iteration_limit_or_failed_gate"
-            state["iteration_duration"] = time.monotonic() - iteration_started
+            state["phase"] = "blocked"
+            state["final_status"] = "iteration_limit_reached"
             self._save(state)
             return self._public_state(state)
 
-        if debugger["status"] == "queued":
-            self._transition(debugger, "running")
-        debug_started = time.monotonic()
-        debug = await self._ask(
-            "debugger",
-            f"Task: {task}\nTest evidence:\n{sandbox_result}"
-            f"\nTester:\n{test_text}\nReviewer:\n{review_text}"
-            "\nInspect relevant files and identify concrete fixes.")
-        self.evaluation.record(
-            task=task, agent="debugger", success=bool(debug),
-            duration=time.monotonic() - debug_started, regressions=None,
-            metadata={"run_id": state["id"], "iteration": state["iteration"]})
-        self._transition(debugger, "succeeded", {"diagnosis": debug[:8000]})
-
-        dev_task = self._role_task(
-            "developer", f"Repair iteration {state['iteration']}: {task}", [debugger["id"]])
-        state["role_tasks"]["developer"] = dev_task["id"]
-        state["role_tasks"].setdefault("developer_iterations", []).append(dev_task["id"])
+        self._transition(debugger, "running")
+        debug_text = await self._ask("debugger",
+            f"Task: {task}\nTest assessment: {test_text}\nReview assessment: {review_text}\nSandbox output: {sandbox_result}")
+        self._transition(debugger, "succeeded", {"diagnosis": debug_text[:10000]})
+        self.evaluation.record(task=task, agent="debugger", success=bool(debug_text),
+            duration=0.0, regressions=None, metadata={"run_id": state["id"], "model": self.profiles["debugger"].model})
+        dev_task = self._role_task("developer", f"Corrective patch iteration {state['iteration'] + 1}: {task}", [debugger["id"]])
         self._transition(dev_task, "running")
-        role_started = time.monotonic()
-        next_diff_text = await self._ask(
-            "developer",
-            f"Task: {task}\nExisting worktree: {worktree}"
-            f"\nPrevious patch:\n{state.get('patch_preview', '')}"
-            f"\nDebugger diagnosis:\n{debug}\nTest output:\n{sandbox_result}"
-            f"\nReviewer findings:\n{review_text}"
-            "\nInspect current files, then return a corrective unified diff only.")
-        next_diff = self._diff_only(next_diff_text)
-        self.evaluation.record(
-            task=task, agent="developer", success=True,
-            duration=time.monotonic() - role_started, regressions=None,
-            metadata={"run_id": state["id"], "iteration": state["iteration"],
-                      "patch_bytes": len(next_diff.encode())})
-        self._transition(dev_task, "succeeded", {"diff_bytes": len(next_diff.encode())})
-        staged = patch_engine.stage(next_diff)
+        diff_text = await self._ask("developer",
+            f"Task: {task}\nDebugger diagnosis: {debug_text}\nPrevious patch: {state.get('patch_preview', '')}\nReturn a corrective unified diff only.")
+        diff = self._diff_only(diff_text)
+        self._transition(dev_task, "succeeded", {"diff_bytes": len(diff.encode())})
+        state["role_tasks"]["developer"] = dev_task["id"]
+        staged = patch_engine.stage(diff)
         state["patch_id"] = staged["id"]
         state["patch_preview"] = staged["preview"]
         state["phase"] = "awaiting_approval"
-        state["iteration_duration"] = time.monotonic() - iteration_started
+        state["approved"] = False
         self._save(state)
-        return self._public_state(state) | {
-            "message": "A corrective patch is staged. Explicit approval is required again."}
+        return self._public_state(state) | {"message": "Corrective patch staged. A second explicit approval is required."}
 
     @staticmethod
-    def _public_state(state: dict) -> dict:
-        return {key: state.get(key) for key in (
-            "id", "task", "phase", "worktree_id", "worktree_path", "patch_id",
-            "patch_preview", "iteration", "max_iterations", "final_status", "evidence")}
+    def _public_state(state: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in state.items() if key not in {"internal_secrets"}}

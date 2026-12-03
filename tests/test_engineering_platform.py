@@ -59,3 +59,18 @@ def test_tree_sitter_handles_empty_repo(tmp_path):
     idx=TreeSitterIndex(tmp_path)
     assert idx.index()["parsed"]==0
     idx.close()
+
+def test_tree_sitter_indexes_python_symbols_and_calls(tmp_path):
+    from codeagent.tree_index import TreeSitterIndex
+    (tmp_path/"sample.py").write_text("def alpha():\n    beta()\n\ndef beta():\n    return 1\n",encoding="utf-8")
+    idx=TreeSitterIndex(tmp_path)
+    stats=idx.index()
+    assert stats["parsed"]==1
+    names={item["name"] for item in idx.symbols()}
+    assert {"alpha","beta"} <= names
+    assert any(edge["callee"]=="beta" for edge in idx.calls())
+    assert idx.index()["parsed"]==0
+    (tmp_path/"sample.py").unlink()
+    assert idx.index()["deleted"]==1
+    assert idx.symbols()==[]
+    idx.close()

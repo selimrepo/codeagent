@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from .config import Settings
 from .tools import Tool, build_registry
-from .tree_index import TreeSitterIndex
+from .tree_index import TreeSitterIndex\nfrom .semantic_graph import SemanticCallGraph
 from .worktrees import WorktreeManager
 from .patch_engine import PatchEngine
 
@@ -20,7 +20,7 @@ def serve(workspace: Path | None=None,allow_write: bool=False,allow_shell: bool=
     graph=TreeSitterIndex(root)
     worktrees=WorktreeManager(root)
     patches=PatchEngine(root)
-    registry._closers.extend([graph.close])
+    registry._closers.extend([graph.close, semantic.close])
 
     obj={"type":"object","additionalProperties":False}
     registry.register(Tool("find_symbols","Find Tree-sitter symbols by name across supported languages.",
@@ -46,6 +46,13 @@ def serve(workspace: Path | None=None,allow_write: bool=False,allow_shell: bool=
     registry.register(Tool("preview_patch","Read the preview and metadata for a staged patch.",
       {**obj,"properties":{"patch_id":{"type":"string"}},"required":["patch_id"]},
       lambda patch_id: json.dumps(patches.preview(patch_id),ensure_ascii=False)))
+
+    registry.register(Tool("find_semantic_calls","Find cross-file statically resolved, ambiguous and unresolved call edges.",
+      {**obj,"properties":{"symbol":{"type":"string","default":""},"limit":{"type":"integer","default":1000}}},
+      lambda symbol="",limit=1000: (semantic.index(),json.dumps(semantic.calls(symbol,limit),ensure_ascii=False))[1]))
+    registry.register(Tool("find_semantic_symbols","Find declarations indexed across supported languages.",
+      {**obj,"properties":{"query":{"type":"string","default":""},"limit":{"type":"integer","default":500}}},
+      lambda query="",limit=500: (semantic.index(),json.dumps(semantic.symbols(query,limit),ensure_ascii=False))[1]))
 
     tools=[]
     for spec in registry.specs():

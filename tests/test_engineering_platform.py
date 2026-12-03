@@ -96,8 +96,6 @@ def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkey
 
     root = repo(tmp_path)
     (root / "a.txt").write_text("before\\n", encoding="utf-8")
-    git(root, "add", "a.txt")
-    git(root, "commit", "-m", "baseline")
 
     class FakeClient:
         def __init__(self, base_url, api_key, model, timeout):

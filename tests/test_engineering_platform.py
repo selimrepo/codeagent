@@ -139,3 +139,60 @@ def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkey
             await pipeline.close()
     import asyncio
     asyncio.run(scenario())
+
+
+def test_engineering_pipeline_debugger_repair_requires_second_approval(tmp_path, monkeypatch):
+    from codeagent.config import Settings
+    import codeagent.engineering as engineering
+    root = repo(tmp_path)
+    class FakeClient:
+        counts = {"developer": 0, "tester": 0, "reviewer": 0}
+        def __init__(self, base_url, api_key, model, timeout):
+            self.model = model
+        async def complete(self, messages, tools):
+            if self.model == "architect":
+                return {"content": "Keep the file contract unchanged."}
+            if self.model == "developer":
+                self.counts["developer"] += 1
+                before, after = ("before", "middle") if self.counts["developer"] == 1 else ("middle", "after")
+                return {"content": chr(10).join([
+                    f"diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt",
+                    "@@ -1 +1 @@", f"-{before}", f"+{after}"])}
+            if self.model == "tester":
+                self.counts["tester"] += 1
+                verdict = "FAIL" if self.counts["tester"] == 1 else "PASS"
+                return {"content": f"TEST_VERDICT: {verdict}"}
+            if self.model == "reviewer":
+                self.counts["reviewer"] += 1
+                verdict = "REVISE" if self.counts["reviewer"] == 1 else "APPROVE"
+                return {"content": f"VERDICT: {verdict}"}
+            return {"content": "Replace the failing behavior."}
+        async def close(self):
+            return None
+    class FakeSandbox:
+        count = 0
+        def __init__(self, workspace, limits):
+            pass
+        def run(self, command):
+            self.count += 1
+            return "exit_code=1\\nfailed" if self.count == 1 else "exit_code=0\\n1 passed"
+    monkeypatch.setattr(engineering, "ChatClient", FakeClient)
+    monkeypatch.setattr(engineering, "DockerSandbox", FakeSandbox)
+    settings = Settings(workspace=root, allow_write=True, allow_shell=True,
+        model="fallback", architect_model="architect", developer_model="developer",
+        tester_model="tester", reviewer_model="reviewer", debugger_model="debugger")
+    async def scenario():
+        pipeline = engineering.EngineeringPipeline(settings)
+        try:
+            pending = await pipeline.run("Repair a.txt", test_command="pytest -q", max_iterations=2)
+            first = await pipeline.resume(pending["id"], approve_patch=True)
+            assert first["phase"] == "awaiting_approval"
+            assert first["iteration"] == 1
+            second = await pipeline.resume(pending["id"], approve_patch=True)
+            assert second["phase"] == "completed"
+            assert (Path(second["worktree_path"]) / "a.txt").read_text() == "after" + chr(10)
+            assert FakeClient.counts["developer"] == 2
+        finally:
+            await pipeline.close()
+    import asyncio
+    asyncio.run(scenario())

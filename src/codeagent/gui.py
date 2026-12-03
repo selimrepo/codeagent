@@ -1,6 +1,7 @@
 """GTK4 desktop control center for CodeAgent."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -22,8 +23,35 @@ ROLE_LABELS = {
 }
 
 
+def desktop_config_path() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "CodeAgent" / "desktop.json"
+
+
 def project_root() -> Path:
+    config = desktop_config_path()
+    try:
+        saved = json.loads(config.read_text(encoding="utf-8")).get("workspace")
+        if saved and Path(saved).is_dir():
+            return Path(saved).resolve()
+    except (OSError, ValueError, TypeError):
+        pass
     return Path.cwd().resolve()
+
+
+def save_desktop_config(workspace: Path) -> None:
+    config = desktop_config_path()
+    config.parent.mkdir(parents=True, exist_ok=True)
+    temp = config.with_suffix(".json.tmp")
+    temp.write_text(json.dumps({"workspace": str(workspace)}, indent=2) + "\\n", encoding="utf-8")
+    try:
+        os.chmod(temp, 0o600)
+    except OSError:
+        pass
+    temp.replace(config)
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -61,7 +89,8 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application):
         super().__init__(application=app, title="CodeAgent · Engineering Studio")
         self.set_default_size(1440, 940)
-        self.set_size_request(1024, 700)
+        self.set_size_request(900, 640)
+        self.set_resizable(True)
         self.root = project_root()
         self.env_path = self.root / ".env"
         self.env = read_env(self.env_path)
@@ -103,7 +132,8 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         spacer = Gtk.Box()
         spacer.set_vexpand(True)
         sidebar.append(spacer)
-        self.status_label = Gtk.Label(label="●  LOCAL RUNTIME")
+        platform_name = "WINDOWS · NATIVE GTK" if os.name == "nt" else "LOCAL RUNTIME"
+        self.status_label = Gtk.Label(label=f"●  {platform_name}")
         self.status_label.add_css_class("runtime-status")
         self.status_label.set_halign(Gtk.Align.START)
         sidebar.append(self.status_label)
@@ -335,6 +365,8 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
             return
         self.root = workspace.resolve()
         self.env_path = self.root / ".env"
+        self.env = read_env(self.env_path)
+        save_desktop_config(self.root)
         self.workspace_label.set_text(str(self.root))
         self._save_fields()
         self._run_async([sys.executable, "-m", "codeagent.cli", "models"],
@@ -515,7 +547,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
 
     def _finish_async(self, callback, code, output):
         self.busy = False
-        self.status_label.set_text("●  LOCAL RUNTIME")
+        self.status_label.set_text("●  " + ("WINDOWS · NATIVE GTK" if os.name == "nt" else "LOCAL RUNTIME"))
         callback(code, output)
         return GLib.SOURCE_REMOVE
 

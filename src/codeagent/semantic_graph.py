@@ -37,7 +37,8 @@ TYPE_PATTERNS = [
 class SemanticCallGraph:
     def __init__(self, workspace: Path):
         self.workspace = workspace.resolve()
-        self.syntax = TreeSitterIndex(self.workspace)\n        self.lsp = LSPResolver(self.workspace)
+        self.syntax = TreeSitterIndex(self.workspace)
+        self.lsp = LSPResolver(self.workspace)
         self.db = sqlite3.connect(self.workspace / ".codeagent" / "semantic.sqlite3")
         self.db.execute("""CREATE TABLE IF NOT EXISTS semantic_edges(
             source_path TEXT, caller TEXT, callee TEXT, line INTEGER, target_path TEXT,

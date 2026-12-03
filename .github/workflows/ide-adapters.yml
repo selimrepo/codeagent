@@ -1,0 +1,58 @@
+name: IDE adapter validation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/codeagent/ide_control.py"
+      - "src/codeagent/mcp_server.py"
+      - "tests/test_ide_control.py"
+      - "integrations/**"
+      - ".github/workflows/ide-adapters.yml"
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  python-control-plane:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: ruff check --select F src tests
+      - run: pytest -q
+  vscode-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - working-directory: integrations/vscode
+        run: npm install
+      - working-directory: integrations/vscode
+        run: npm run compile
+  jetbrains-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - working-directory: integrations/jetbrains
+        run: gradle buildPlugin --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodeAgent-JetBrains-Plugin
+          path: integrations/jetbrains/build/distributions/*.zip
+          if-no-files-found: error
+          retention-days: 30

@@ -94,14 +94,30 @@ class EngineeringPipeline:
             schema, lambda symbol="", limit=500: (semantic.index(),
                 json.dumps(semantic.calls(symbol, limit), ensure_ascii=False))[1]))
 
+        from .ide_control import IDEControlClient
+        ide_client = IDEControlClient()
+        ide_schema = {"type": "object", "additionalProperties": False,
+                      "properties": {"ide": {"type": "string", "enum": ["unity", "vscode", "jetbrains"]}},
+                      "required": ["ide"]}
+        command_schema = {"type": "object", "additionalProperties": False,
+                          "properties": {"ide": {"type": "string", "enum": ["unity", "vscode", "jetbrains"]},
+                                         "command": {"type": "string"}, "arguments": {"type": "object", "default": {}}},
+                          "required": ["ide", "command"]}
+        self.tools.register(Tool("ide_health", "Inspect the connected IDE adapter and its advertised capabilities.",
+            ide_schema, lambda ide: json.dumps(asyncio.run(ide_client.health(ide)), ensure_ascii=False)))
+        self.tools.register(Tool("ide_command", "Run an allowlisted IDE command. Read-only inspection is default; mutations require operator --allow-write and adapter-specific approval.",
+            command_schema, lambda ide, command, arguments=None: json.dumps(
+                asyncio.run(ide_client.execute(ide, command, arguments or {}, allow_mutations=self.settings.allow_write)),
+                ensure_ascii=False)))
+
     async def _ask(self, role: str, prompt: str) -> str:
         if self.tools is None:
             raise RuntimeError("Role tool registry has not been initialized")
         allowed = {"list_files", "read_file", "search_text", "index_repository",
-                   "search_code", "list_symbols", "recall", "semantic_calls"}
+                   "search_code", "list_symbols", "recall", "semantic_calls", "ide_health", "ide_command"}
         specs = [spec for spec in self.tools.specs() if spec["function"]["name"] in allowed]
         messages = [
-            {"role": "system", "content": ROLE_PROMPTS[role] + "\nYou have read-only repository tools. Inspect evidence before conclusions. Never write files or claim commands ran."},
+            {"role": "system", "content": ROLE_PROMPTS[role] + "\nYou have read-only repository tools and authenticated IDE adapter tools. Inspect evidence before conclusions. IDE mutations are blocked unless the operator explicitly enabled --allow-write; never fabricate approval or claim an action succeeded without an observed adapter result."},
             {"role": "user", "content": prompt},
         ]
         for _ in range(8):

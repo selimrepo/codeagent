@@ -1,0 +1,13 @@
+{
+  "name": "com.codeagent.ide-bridge",
+  "version": "1.0.0",
+  "displayName": "CodeAgent Unity Editor Bridge",
+  "description": "Authenticated loopback control bridge for Unity Editor automation.",
+  "unity": "2021.3",
+  "dependencies": {
+    "com.unity.test-framework": "1.1.33"
+  },
+  "author": {
+    "name": "CodeAgent"
+  }
+}

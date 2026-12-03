@@ -87,6 +87,19 @@ def serve(workspace: Path | None = None, allow_write: bool = False, allow_shell:
         {**obj, "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]},
         engineering_status))
 
+    from .ide_control import IDEControlClient
+    ide_client = IDEControlClient()
+    def ide_health(ide: str) -> str:
+        return json.dumps(asyncio.run(ide_client.health(ide)), ensure_ascii=False)
+    def ide_command(ide: str, command: str, arguments: dict | None = None) -> str:
+        return json.dumps(asyncio.run(ide_client.execute(ide, command, arguments or {}, allow_mutations=settings.allow_write)), ensure_ascii=False)
+    registry.register(Tool("ide_health", "Check whether a local VS Code, JetBrains/Android Studio or Unity Editor adapter is connected and report its advertised capabilities.",
+        {**obj, "properties": {"ide": {"type": "string", "enum": ["unity", "vscode", "jetbrains"]}}, "required": ["ide"]},
+        ide_health))
+    registry.register(Tool("ide_command", "Execute one allowlisted command through an authenticated loopback IDE adapter. Mutating Unity commands require one-shot approval inside the Unity Editor.",
+        {**obj, "properties": {"ide": {"type": "string", "enum": ["unity", "vscode", "jetbrains"]}, "command": {"type": "string"}, "arguments": {"type": "object", "default": {}}}, "required": ["ide", "command"]},
+        ide_command))
+
     tools = []
     for spec in registry.specs():
         fn = spec["function"]

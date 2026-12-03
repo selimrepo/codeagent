@@ -1,0 +1,23 @@
+{
+  "name": "codeagent-ide-bridge",
+  "displayName": "CodeAgent IDE Bridge",
+  "description": "Authenticated loopback bridge for CodeAgent multi-agent IDE control.",
+  "version": "1.0.0",
+  "publisher": "codeagent",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [{ "command": "codeagent.copyBridgeToken", "title": "CodeAgent: Copy Bridge Token" }],
+    "configuration": {
+      "title": "CodeAgent",
+      "properties": {
+        "codeagent.bridge.enabled": { "type": "boolean", "default": false, "description": "Enable the authenticated loopback IDE bridge." },
+        "codeagent.bridge.port": { "type": "number", "default": 47832, "minimum": 1024, "maximum": 65535 }
+      }
+    }
+  },
+  "scripts": { "compile": "tsc -p .", "vscode:prepublish": "npm run compile" },
+  "devDependencies": { "@types/node": "^20.14.0", "@types/vscode": "^1.90.0", "typescript": "^5.5.0" }
+}

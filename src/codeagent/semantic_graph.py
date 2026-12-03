@@ -169,7 +169,7 @@ class SemanticCallGraph:
                 unresolved += 1
         self.db.commit()
         return stats | {"symbols": len(symbols), "calls": len(calls), "resolved": resolved,
-                        "ambiguous": ambiguous, "unresolved": unresolved, "lsp_resolved": lsp_resolved}
+                        "ambiguous": ambiguous, "unresolved": unresolved, "lsp_resolved": lsp_resolved,\n                        "lsp_servers": len(self.lsp.clients), "lsp_disabled_languages": sorted(self.lsp.disabled)}
 
     def calls(self, symbol: str = "", limit: int = 2000) -> list[dict[str, Any]]:
         sql = "SELECT source_path,caller,callee,line,target_path,target_symbol,resolution,confidence FROM semantic_edges"

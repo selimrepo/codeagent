@@ -1,0 +1,34 @@
+import pytest
+
+from codeagent.ide_control import IDEControlClient, IDEControlError
+
+
+def test_ide_config_requires_token(monkeypatch):
+    monkeypatch.delenv("CODEAGENT_UNITY_TOKEN", raising=False)
+    with pytest.raises(IDEControlError, match="token is missing"):
+        IDEControlClient._config("unity")
+
+
+def test_ide_config_rejects_non_loopback(monkeypatch):
+    monkeypatch.setenv("CODEAGENT_UNITY_URL", "http://192.168.1.20:47831")
+    monkeypatch.setenv("CODEAGENT_UNITY_TOKEN", "secret")
+    with pytest.raises(ValueError, match="loopback"):
+        IDEControlClient._config("unity")
+
+
+def test_ide_config_uses_loopback_and_token(monkeypatch):
+    monkeypatch.setenv("CODEAGENT_VSCODE_URL", "http://127.0.0.1:47832")
+    monkeypatch.setenv("CODEAGENT_VSCODE_TOKEN", "secret")
+    assert IDEControlClient._config("vscode") == ("http://127.0.0.1:47832", "secret")
+
+
+def test_command_allowlist_rejects_arbitrary_command(monkeypatch):
+    monkeypatch.setenv("CODEAGENT_UNITY_TOKEN", "secret")
+    with pytest.raises(ValueError, match="not allowlisted"):
+        import asyncio
+        asyncio.run(IDEControlClient().execute("unity", "unity.execute_shell", {"command": "whoami"}))
+
+
+def test_unknown_adapter_is_rejected():
+    with pytest.raises(ValueError, match="Unsupported IDE"):
+        IDEControlClient._config("unknown")

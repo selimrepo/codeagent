@@ -11,9 +11,9 @@ def _safe_path(value: str) -> None:
         raise PolicyError(f"Unsafe patch path: {value}")
 
 class PatchEngine:
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, state_dir: Path | None = None):
         self.workspace=workspace.resolve()
-        self.state=self.workspace/".codeagent"/"patches"
+        self.state=(state_dir or self.workspace/".codeagent"/"patches").resolve()
         self.state.mkdir(parents=True,exist_ok=True)
 
     def _validate(self,diff: str) -> None:

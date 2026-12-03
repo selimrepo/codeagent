@@ -204,6 +204,12 @@ namespace CodeAgent.Editor
                     return SelectionJson();
                 case "unity.inspector.get":
                     return InspectorJson();
+                case "unity.inspector.set":
+                    RequireApproval("Changing Inspector values");
+                    return SetInspectorValue(raw);
+                case "unity.scene.open":
+                    RequireApproval("Opening a scene");
+                    return OpenScene(raw);
                 case "unity.selection.set":
                     RequireApproval("Changing editor selection");
                     return SetSelection(raw);
@@ -296,6 +302,67 @@ namespace CodeAgent.Editor
             return JsonUtility.ToJson(new InspectorSnapshot { selected = go.name, components = componentNames.ToArray(), fields = fields.ToArray() });
         }
 
+        [Serializable] private sealed class InspectorSetArgs { public string componentType; public string propertyPath; public string value; }
+        private static string SetInspectorValue(string raw)
+        {
+            var args = JsonUtility.FromJson<InspectorSetArgs>(raw);
+            if (args == null || string.IsNullOrWhiteSpace(args.componentType) || string.IsNullOrWhiteSpace(args.propertyPath))
+                throw new ArgumentException("componentType and propertyPath are required.");
+            if (args.propertyPath.Length > 256 || args.propertyPath.StartsWith("m_Script", StringComparison.Ordinal))
+                throw new ArgumentException("Inspector property path is not permitted.");
+            var go = Selection.activeGameObject ?? throw new InvalidOperationException("Select a GameObject first.");
+            var components = go.GetComponents<Component>();
+            var matches = new List<Component>();
+            foreach (var component in components)
+                if (component != null && component.GetType().FullName == args.componentType) matches.Add(component);
+            if (matches.Count != 1) throw new InvalidOperationException("Component type must match exactly one component on the selected GameObject.");
+            var target = matches[0];
+            var serialized = new SerializedObject(target);
+            var property = serialized.FindProperty(args.propertyPath);
+            if (property == null || !property.editable || property.isArray)
+                throw new InvalidOperationException("Property does not exist or is not editable.");
+            Undo.RecordObject(target, "CodeAgent Inspector Change");
+            switch (property.propertyType)
+            {
+                case SerializedPropertyType.Integer:
+                    if (!long.TryParse(args.value, out var integer)) throw new ArgumentException("Expected an integer value.");
+                    property.longValue = integer; break;
+                case SerializedPropertyType.Boolean:
+                    if (!bool.TryParse(args.value, out var boolean)) throw new ArgumentException("Expected true or false.");
+                    property.boolValue = boolean; break;
+                case SerializedPropertyType.Float:
+                    if (!double.TryParse(args.value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number))
+                        throw new ArgumentException("Expected a numeric value.");
+                    property.doubleValue = number; break;
+                case SerializedPropertyType.String:
+                    property.stringValue = args.value ?? ""; break;
+                case SerializedPropertyType.Enum:
+                    if (!int.TryParse(args.value, out var enumIndex) || enumIndex < 0 || enumIndex >= property.enumDisplayNames.Length)
+                        throw new ArgumentException("Expected a valid enum index.");
+                    property.enumValueIndex = enumIndex; break;
+                default:
+                    throw new InvalidOperationException("This Inspector property type is read-only through the bridge.");
+            }
+            serialized.ApplyModifiedProperties();
+            EditorUtility.SetDirty(target);
+            return "{\\"updated\\":true,\\"component\\":\\"" + args.componentType + "\\",\\"property\\":\\"" + args.propertyPath + "\\"}";
+        }
+
+        [Serializable] private sealed class SceneOpenArgs { public string path; }
+        private static string OpenScene(string raw)
+        {
+            var args = JsonUtility.FromJson<SceneOpenArgs>(raw);
+            if (args == null || string.IsNullOrWhiteSpace(args.path)) throw new ArgumentException("Scene path is required.");
+            var projectRoot = Directory.GetParent(Application.dataPath).FullName;
+            var fullPath = Path.GetFullPath(Path.Combine(projectRoot, args.path));
+            var assetsRoot = Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(assetsRoot, StringComparison.OrdinalIgnoreCase) || !fullPath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException("Only .unity scenes inside the project's Assets folder can be opened.");
+            if (!File.Exists(fullPath)) throw new FileNotFoundException("Scene not found.", fullPath);
+            var scene = EditorSceneManager.OpenScene(fullPath, OpenSceneMode.Single);
+            return "{\\"opened\\":true,\\"path\\":\\"" + scene.path + "\\"}";
+        }
+
         private static string SelectionJson()
         {
             var ids = new List<string>();
@@ -344,9 +411,9 @@ namespace CodeAgent.Editor
         {
             var args = JsonUtility.FromJson<BuildArgs>(raw);
             if (args == null || string.IsNullOrWhiteSpace(args.location)) throw new ArgumentException("Build output location is required.");
-            var scenes = args.scenes != null && args.scenes.Length > 0 ? args.scenes : new[] { SceneManager.GetActiveScene().path };
+            var projectRoot = Directory.GetParent(Application.dataPath).FullName;\n            var outputPath = Path.GetFullPath(Path.Combine(projectRoot, args.location));\n            var rootPrefix = Path.GetFullPath(projectRoot) + Path.DirectorySeparatorChar;\n            if (!outputPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) throw new UnauthorizedAccessException("Build output must stay inside the Unity project folder.");\n            var scenes = args.scenes != null && args.scenes.Length > 0 ? args.scenes : new[] { SceneManager.GetActiveScene().path };
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
-                scenes = scenes, locationPathName = Path.GetFullPath(args.location),
+                scenes = scenes, locationPathName = outputPath,
                 target = args.target, options = BuildOptions.None
             });
             return "{\"result\":" + (int)report.summary.result + ",\"errors\":" + report.summary.totalErrors +

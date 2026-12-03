@@ -91,15 +91,7 @@ class SemanticCallGraph:
         symbols = self.syntax.symbols(limit=5000)
         calls = self.syntax.calls(limit=10000)
         by_name: dict[str, list[dict[str, Any]]] = {}
-        classes: dict[tuple[str, str], dict[str, Any]] = {}
-        sources: dict[str, str] = {}
-        imports_by_file: dict[str, set[str]] = {}
-        receivers: dict[str, dict[str, str]] = {}
-        for symbol in symbols:
-            by_name.setdefault(symbol["name"], []).append(symbol)
-            if symbol["kind"] in {"class_declaration", "class_definition", "class_specifier",
-                                  "struct_specifier", "struct_item", "interface_declaration"}:
-                classes[(symbol["path"], symbol["name"])] = symbol
+        language_by_path: dict[str, str] = {}
         self.db.execute("DELETE FROM semantic_edges")
         self.db.execute("DELETE FROM imports")
         for rel in {s["path"] for s in symbols} | {c["path"] for c in calls}:

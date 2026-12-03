@@ -207,7 +207,7 @@ def test_mcp_stdio_initialize_and_semantic_tools(tmp_path, monkeypatch):
         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
     ]
     output = StringIO()
-    monkeypatch.setattr(server.sys, "stdin", StringIO("\\n".join(requests) + "\\n"))
+    monkeypatch.setattr(server.sys, "stdin", StringIO(chr(10).join(requests) + chr(10)))
     monkeypatch.setattr(server.sys, "stdout", output)
     server.serve(tmp_path)
     responses = [json.loads(line) for line in output.getvalue().splitlines()]

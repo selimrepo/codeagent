@@ -198,7 +198,7 @@ def eval_record(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
                 success: bool = typer.Option(False, "--success/--failure"),
                 tests_passed: int = typer.Option(0, min=0), tests_failed: int = typer.Option(0, min=0),
                 coverage: float | None = typer.Option(None, min=0, max=100),
-                regressions: int = typer.Option(0, min=0), duration: float = typer.Option(0.0, min=0)):
+                regressions: int | None = typer.Option(None, min=0), duration: float = typer.Option(0.0, min=0)):
     """Record measured run outcomes; provide only metrics backed by actual evidence."""
     from .evaluation import EvaluationEngine
     engine = EvaluationEngine(workspace / ".codeagent")

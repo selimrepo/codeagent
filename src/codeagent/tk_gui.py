@@ -8,11 +8,9 @@ from __future__ import annotations
 import json
 import os
 import queue
-import shutil
 import subprocess
 import sys
 import threading
-import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -397,6 +395,29 @@ class CodeAgentDesktop(tk.Tk):
                         messagebox.showwarning("CodeAgent", "Operation failed. See output/log.")
                 elif item[0] == "server-exit":
                     self.server_status.configure(text=f"llama-server exited · code {item[1]}")
+                elif item[0] == "monitor":
+                    snapshot = item[1]
+                    tokens = snapshot.get("tokens", {})
+                    prompt = tokens.get("prompt_tokens")
+                    generated = tokens.get("generated_tokens")
+                    prompt_text = f"{prompt:,.0f}" if prompt is not None else "not exported"
+                    generated_text = f"{generated:,.0f}" if generated is not None else "not exported"
+                    self.telemetry.configure(
+                        text=f"GPU: {snapshot.get('gpu')}  |  llama.cpp: {snapshot.get('health')}  |  "
+                             f"prompt tokens: {prompt_text}  |  generated tokens: {generated_text}"
+                    )
+                    run = snapshot.get("run")
+                    if run:
+                        states = run.get("role_states", {})
+                        roles = "  ·  ".join(
+                            f"{role.title()}: {states.get(role, {}).get('status', 'queued')}"
+                            for role in ("architect", "developer", "tester", "reviewer", "debugger")
+                        )
+                        self.graph.configure(
+                            text=f"{run.get('id', '')} · {run.get('phase', 'unknown')}\n{roles}"
+                        )
+                    else:
+                        self.graph.configure(text="No persisted engineering run yet.")
         except queue.Empty:
             pass
         self.after(100, self._drain_queue)

@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     top_p: float = Field(default=0.95, gt=0, le=1)
     max_tokens: int = Field(default=4096, ge=1, le=262144)
     endpoint_max_parallel_requests: int = Field(default=1, ge=1, le=32)
+    global_max_parallel_requests: int = Field(default=1, ge=1, le=32)
     request_timeout: float = Field(default=180.0, gt=0, le=3600)
     architect_model: str = ""
     developer_model: str = ""

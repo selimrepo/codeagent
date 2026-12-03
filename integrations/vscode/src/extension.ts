@@ -71,6 +71,7 @@ async function execute(command: string, args: any): Promise<unknown> {
       return { started: await vscode.debug.startDebugging(folders[0], args.configuration) };
     }
     case "vscode.debug.stop":
+      if (args?.approved !== true) throw new Error("Debug stop requires approved=true");
       return { stopped: await vscode.debug.stopDebugging() };
     case "vscode.editor.active":
       return { file: vscode.window.activeTextEditor?.document.uri.fsPath ?? null,

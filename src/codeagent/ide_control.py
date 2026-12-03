@@ -20,8 +20,9 @@ DEFAULT_ENDPOINTS = {
 COMMANDS = {
     "unity": {
         "unity.status", "unity.hierarchy.list", "unity.selection.get", "unity.inspector.get",
-        "unity.selection.set", "unity.inspector.set", "unity.scene.open", "unity.gameobject.create", "unity.gameobject.delete",
-        "unity.scene.save", "unity.playmode.set", "unity.tests.run", "unity.build.player",
+        "unity.selection.set", "unity.inspector.set", "unity.scene.open",
+        "unity.gameobject.create", "unity.gameobject.delete", "unity.scene.save",
+        "unity.playmode.set", "unity.tests.run", "unity.build.player",
     },
     "vscode": {
         "vscode.status", "vscode.workspace.info", "vscode.diagnostics",
@@ -32,16 +33,16 @@ COMMANDS = {
         "jetbrains.status", "jetbrains.run-configurations.list",
         "jetbrains.run-configurations.run", "jetbrains.android.sdk", "android.adb.devices",
         "jetbrains.debugger.status", "jetbrains.debugger.resume", "jetbrains.debugger.pause",
-        "jetbrains.debugger.stepOver", "jetbrains.debugger.stepInto", "jetbrains.debugger.stepOut", "jetbrains.debugger.stop",
+        "jetbrains.debugger.stepOver", "jetbrains.debugger.stepInto",
+        "jetbrains.debugger.stepOut", "jetbrains.debugger.stop",
     },
 }
-
-
 READ_ONLY_COMMANDS = {
     "unity": {"unity.status", "unity.hierarchy.list", "unity.selection.get", "unity.inspector.get"},
     "vscode": {"vscode.status", "vscode.workspace.info", "vscode.diagnostics", "vscode.tasks.list",
                "vscode.debug.status", "vscode.editor.active"},
-    "jetbrains": {"jetbrains.status", "jetbrains.run-configurations.list", "jetbrains.android.sdk", "android.adb.devices", "jetbrains.debugger.status"},
+    "jetbrains": {"jetbrains.status", "jetbrains.run-configurations.list", "jetbrains.android.sdk",
+                  "android.adb.devices", "jetbrains.debugger.status"},
 }
 
 
@@ -70,18 +71,20 @@ class IDEControlClient:
         endpoint, token = self._config(ide)
         try:
             async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
-                response = await client.get(
-                    endpoint + "/v1/health",
-                    headers={"Authorization": f"Bearer {token}"},
-                )
+                response = await client.get(endpoint + "/v1/health", headers={"Authorization": f"Bearer {token}"})
                 response.raise_for_status()
-                return response.json()
+                payload = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise IDEControlError(f"{ide} adapter health check failed: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise IDEControlError("IDE adapter returned a non-object health response")
+        return payload
 
-    async def execute(self, ide: str, command: str, arguments: dict | None = None) -> dict:
+    async def execute(self, ide: str, command: str, arguments: dict | None = None, *, allow_mutations: bool = False) -> dict:
         if command not in COMMANDS.get(ide, set()):
             raise ValueError(f"Command is not allowlisted for {ide}: {command}")
+        if command not in READ_ONLY_COMMANDS.get(ide, set()) and not allow_mutations:
+            raise PermissionError("IDE mutation is disabled; start CodeAgent MCP with --allow-write after reviewing the requested action")
         endpoint, token = self._config(ide)
         envelope = {
             "id": uuid.uuid4().hex,
@@ -93,11 +96,8 @@ class IDEControlClient:
             raise ValueError("IDE command payload exceeds 64 KiB")
         try:
             async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
-                response = await client.post(
-                    endpoint + "/v1/command",
-                    json=envelope,
-                    headers={"Authorization": f"Bearer {token}"},
-                )
+                response = await client.post(endpoint + "/v1/command", json=envelope,
+                                             headers={"Authorization": f"Bearer {token}"})
                 response.raise_for_status()
                 payload = response.json()
         except (httpx.HTTPError, ValueError) as exc:

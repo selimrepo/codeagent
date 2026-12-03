@@ -6,5 +6,5 @@ sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 python3-venv 
 cd "$ROOT"
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/pip install -e ".[gui]"
+.venv/bin/pip install -e .
 .venv/bin/codeagent-gui

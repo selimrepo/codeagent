@@ -42,6 +42,7 @@ class EngineeringPipeline:
         # Clients sharing a llama-server endpoint share one limiter. This prevents
         # concurrent Tester/Reviewer requests from overcommitting a single GPU.
         endpoint_limits: dict[str, asyncio.Semaphore] = {}
+        global_limit = asyncio.Semaphore(settings.global_max_parallel_requests)
         self.clients = {}
         for role, profile in self.profiles.items():
             key = profile.base_url.rstrip("/").casefold()
@@ -50,7 +51,7 @@ class EngineeringPipeline:
             self.clients[role] = ChatClient(
                 profile.base_url, profile.api_key, profile.model, profile.timeout,
                 temperature=profile.temperature, max_tokens=profile.max_tokens,
-                top_p=profile.top_p, semaphore=limiter)
+                top_p=profile.top_p, semaphore=limiter, global_semaphore=global_limit)
 
     async def close(self) -> None:
         await asyncio.gather(*(client.close() for client in self.clients.values()))

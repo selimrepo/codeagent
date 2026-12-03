@@ -4,7 +4,14 @@
   <vendor>CodeAgent</vendor>
   <description>Authenticated loopback IDE control for IntelliJ IDEA and Android Studio.</description>
   <depends>com.intellij.modules.platform</depends>
-  <extensions defaultExtensionNs="com.intellij">
-    <projectService serviceImplementation="com.codeagent.jetbrains.CodeAgentProjectService"/>
-  </extensions>
+  <project-components>
+    <component>
+      <implementation-class>com.codeagent.jetbrains.CodeAgentProjectService</implementation-class>
+    </component>
+  </project-components>
+  <actions>
+    <action id="CodeAgent.CopyBridgeToken" class="com.codeagent.jetbrains.CopyBridgeTokenAction" text="CodeAgent: Copy Bridge Token" description="Copy the local IDE bridge bearer token">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
 </idea-plugin>

@@ -7,6 +7,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.ProjectComponent
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.ide.util.PropertiesComponent
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -56,7 +57,7 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"configurations":[$json]}}""")
                 }
                 "jetbrains.run-configurations.run" -> {
-                    if (!Regex(""" "approved"\\s*:\\s*true """.trim()).containsMatchIn(body)) throw SecurityException("Run configuration execution requires approved=true")
+                    if (!Regex(""""approved"\\s*:\\s*true""").containsMatchIn(body)) throw SecurityException("Run configuration execution requires approved=true")
                     if (name.isBlank()) throw IllegalArgumentException("Exact run configuration name required")
                     ApplicationManager.getApplication().invokeLater {
                         try {

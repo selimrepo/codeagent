@@ -8,6 +8,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.ProjectComponent
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.xdebugger.XDebuggerManager
 import com.intellij.ide.util.PropertiesComponent
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -69,6 +70,27 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                         } catch (e: Exception) { System.err.println("[CodeAgent] Run failed: " + e.message) }
                     }
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"accepted":true,"configuration":"${escape(name)}"}}""")
+                }
+                "jetbrains.debugger.status" -> {
+                    val session = XDebuggerManager.getInstance(project).currentSession
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"active":${session != null},"session":"${escape(session?.sessionName ?: "")}"}}""")
+                }
+                "jetbrains.debugger.resume", "jetbrains.debugger.pause", "jetbrains.debugger.stepOver",
+                "jetbrains.debugger.stepInto", "jetbrains.debugger.stepOut", "jetbrains.debugger.stop" -> {
+                    if (!Regex(""""approved"\s*:\s*true""").containsMatchIn(body)) throw SecurityException("Debugger control requires approved=true")
+                    val session = XDebuggerManager.getInstance(project).currentSession
+                        ?: throw IllegalStateException("No active debugger session")
+                    ApplicationManager.getApplication().invokeLater {
+                        when (command) {
+                            "jetbrains.debugger.resume" -> session.resume()
+                            "jetbrains.debugger.pause" -> session.pause()
+                            "jetbrains.debugger.stepOver" -> session.stepOver(false)
+                            "jetbrains.debugger.stepInto" -> session.stepInto()
+                            "jetbrains.debugger.stepOut" -> session.stepOut()
+                            "jetbrains.debugger.stop" -> session.stop()
+                        }
+                    }
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"accepted":true,"command":"$command"}}""")
                 }
                 "android.adb.devices" -> {
                     val sdk = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")

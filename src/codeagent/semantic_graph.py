@@ -28,7 +28,7 @@ TYPE_PATTERNS = [
     r"\b([a-z_][A-Za-z0-9_]*)\s*:\s*([A-Z][A-Za-z0-9_]*)",
     r"\b([a-z_][A-Za-z0-9_]*)\s*=\s*([A-Z][A-Za-z0-9_]*)\s*\(",
     r"\b(?:val|var|let|const)\s+([a-z_][A-Za-z0-9_]*)\s*=\s*([A-Z][A-Za-z0-9_]*)\s*\(",
-    r"\b(?:var|let|const)\s+([a-z_][A-Za-z0-9_]*)\s*:\s*[\w.<>?]+?([A-Z][A-Za-z0-9_]*)",
+    r"\b(?:val|var|let|const)\s+([a-z_][A-Za-z0-9_]*)\s*:\s*[\w.<>?]+?([A-Z][A-Za-z0-9_]*)",
     r"\b([A-Z][A-Za-z0-9_]*)\s*[*&]+\s*([a-z_][A-Za-z0-9_]*)",
     r"\bvar\s+([a-z_][A-Za-z0-9_]*)\s+\*?([A-Z][A-Za-z0-9_]*)",
 ]

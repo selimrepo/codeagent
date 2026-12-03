@@ -88,7 +88,6 @@ class LSPClient:
                     chunks.append(chunk)
                     remaining -= len(chunk)
                 payload = b"".join(chunks)
-                    return
                 message = json.loads(payload.decode("utf-8"))
                 if "id" in message and "method" not in message:
                     self.responses.put(message)

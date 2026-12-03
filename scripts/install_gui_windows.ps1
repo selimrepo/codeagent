@@ -1,0 +1,6 @@
+$ErrorActionPreference = "Stop"
+Write-Host "GTK4 desktop UI requires PyGObject + GTK runtime. Native Windows PyGObject wheels are not consistently available."
+Write-Host "Recommended: use WSL2 Ubuntu with WSLg, then run scripts/install_gui_linux.sh."
+wsl.exe -d Ubuntu -- bash -lc "sudo apt-get update && sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 python3-venv git"
+Write-Host "Copy/clone CodeAgent inside the WSL filesystem, then run:"
+Write-Host "bash scripts/install_gui_linux.sh"

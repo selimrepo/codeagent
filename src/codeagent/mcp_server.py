@@ -1,5 +1,6 @@
 """MCP stdio server exposing guarded code intelligence, worktrees and patch staging."""
 from __future__ import annotations
+import asyncio
 import json
 import sys
 from pathlib import Path

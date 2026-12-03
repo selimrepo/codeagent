@@ -144,6 +144,52 @@ def orchestrate(action: str = typer.Argument(...), workspace: Path = typer.Optio
         engine.close()
 
 @app.command()
+def semantic_graph(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
+                   symbol: str = typer.Option("", "--symbol"), limit: int = typer.Option(1000, min=1, max=10000)):
+    """Build and query the cross-file conservative type-aware call graph."""
+    from .semantic_graph import SemanticCallGraph
+    graph = SemanticCallGraph(workspace)
+    try:
+        stats = graph.index()
+        console.print_json(json.dumps({"stats": stats, "calls": graph.calls(symbol, limit)}, ensure_ascii=False))
+    finally:
+        graph.close()
+
+@app.command()
+def engineering(action: str = typer.Argument(..., help="run|resume"),
+                task: str = typer.Argument(""),
+                workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
+                run_id: str = typer.Option("", "--id"),
+                approve_patch: bool = typer.Option(False, "--approve-patch"),
+                allow_write: bool = typer.Option(False, "--allow-write"),
+                allow_shell: bool = typer.Option(False, "--allow-shell"),
+                test_command: str = typer.Option("", "--test-command"),
+                max_iterations: int = typer.Option(2, min=1, max=4)):
+    """Run the Architect→Developer→Tester+Reviewer→Debugger lifecycle."""
+    from .engineering import EngineeringPipeline
+    settings = Settings(workspace=workspace, allow_write=allow_write, allow_shell=allow_shell)
+    async def execute():
+        pipeline = EngineeringPipeline(settings)
+        try:
+            if action == "run":
+                if not task:
+                    raise typer.BadParameter("Task text is required for run")
+                return await pipeline.run(task, approve_patch=approve_patch,
+                    test_command=test_command, max_iterations=max_iterations)
+            if action == "resume":
+                if not run_id:
+                    raise typer.BadParameter("--id is required for resume")
+                return await pipeline.resume(run_id, approve_patch=approve_patch)
+            raise typer.BadParameter("action must be run or resume")
+        finally:
+            await pipeline.close()
+    try:
+        console.print_json(json.dumps(asyncio.run(execute()), ensure_ascii=False))
+    except (ValueError, RuntimeError, TimeoutError, PermissionError) as exc:
+        console.print(f"[red]Engineering workflow error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+@app.command()
 def eval_record(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
                 task: str = typer.Option(..., "--task"), agent: str = typer.Option(..., "--agent"),
                 success: bool = typer.Option(False, "--success/--failure"),

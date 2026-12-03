@@ -15,7 +15,7 @@ gui = []
 
 [project.scripts]
 codeagent = "codeagent.cli:app"
-codeagent-gui = "codeagent.gui:main"
+codeagent-gui = "codeagent.desktop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/codeagent"]

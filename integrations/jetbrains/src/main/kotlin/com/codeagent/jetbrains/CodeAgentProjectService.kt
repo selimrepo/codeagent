@@ -56,6 +56,7 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"configurations":[$json]}}""")
                 }
                 "jetbrains.run-configurations.run" -> {
+                    if (!Regex(""" "approved"\\s*:\\s*true """.trim()).containsMatchIn(body)) throw SecurityException("Run configuration execution requires approved=true")
                     if (name.isBlank()) throw IllegalArgumentException("Exact run configuration name required")
                     ApplicationManager.getApplication().invokeLater {
                         try {
@@ -65,6 +66,20 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                         } catch (e: Exception) { System.err.println("[CodeAgent] Run failed: " + e.message) }
                     }
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"accepted":true,"configuration":"${escape(name)}"}}""")
+                }
+                "android.adb.devices" -> {
+                    val sdk = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+                        ?: throw IllegalStateException("ANDROID_HOME or ANDROID_SDK_ROOT is not configured")
+                    val adb = java.io.File(sdk, if (SystemInfo.isWindows) "platform-tools/adb.exe" else "platform-tools/adb")
+                    if (!adb.isFile) throw IllegalStateException("ADB executable not found in Android SDK")
+                    val process = ProcessBuilder(adb.absolutePath, "devices", "-l").redirectErrorStream(true).start()
+                    if (!process.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) {
+                        process.destroyForcibly()
+                        throw IllegalStateException("ADB devices timed out")
+                    }
+                    val output = process.inputStream.bufferedReader().use { it.readText().take(16000) }
+                    if (process.exitValue() != 0) throw IllegalStateException("ADB failed: " + output)
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"output":"${escape(output)}"}}""")
                 }
                 "jetbrains.android.sdk" -> {
                     val sdk = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: ""

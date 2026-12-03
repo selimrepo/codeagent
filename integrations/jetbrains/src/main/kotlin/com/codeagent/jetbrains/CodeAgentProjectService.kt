@@ -20,7 +20,8 @@ import java.util.concurrent.Executors
 
 class CodeAgentProjectService(private val project: Project) : ProjectComponent, Disposable {
     private var server: HttpServer? = null
-    private var executor: java.util.concurrent.ExecutorService? = null\n    private var gradleExecutor: java.util.concurrent.ExecutorService? = null\n    private val gradleRuns = java.util.concurrent.ConcurrentHashMap<String, GradleRun>()\n    private data class GradleRun(val process: Process, val logFile: java.io.File, @Volatile var exitCode: Int? = null, @Volatile var timedOut: Boolean = false)
+    private var executor: java.util.concurrent.ExecutorService? = null
+    private var gradleExecutor: java.util.concurrent.ExecutorService? = null\n    private val gradleRuns = java.util.concurrent.ConcurrentHashMap<String, GradleRun>()\n    private data class GradleRun(val process: Process, val logFile: java.io.File, @Volatile var exitCode: Int? = null, @Volatile var timedOut: Boolean = false)
     private val token: String = PropertiesComponent.getInstance(project).let { props ->
         props.getValue("codeagent.bridge.token") ?: UUID.randomUUID().toString().replace("-", "").also { props.setValue("codeagent.bridge.token", it) }
     }
@@ -30,7 +31,8 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
     override fun projectOpened() {
         try {
             val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 47833), 16)
-            executor = Executors.newFixedThreadPool(2)\n            gradleExecutor = Executors.newSingleThreadExecutor()
+            executor = Executors.newFixedThreadPool(2)
+            gradleExecutor = Executors.newSingleThreadExecutor()
             http.executor = executor
             http.createContext("/v1/health") { ex ->
                 if (authorized(ex)) respond(ex, 200, """{"ok":true,"adapter":"jetbrains","version":"1.0.0","capabilities":["project","run-configurations","execution","android-sdk","adb","debugger"]}""")
@@ -168,7 +170,10 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
         } catch (e: Exception) { respond(ex, 200, """{"id":"$id","ok":false,"error":"${escape(e.message ?: "Command failed")}"}""") }
     }
 
-    private fun androidSdk(): String = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")\n        ?: throw IllegalStateException("ANDROID_HOME or ANDROID_SDK_ROOT is not configured")\n\n    private fun approved(body: String): Boolean = Regex(""""approved"\\s*:\\s*true""").containsMatchIn(body)\n\n    private fun authorized(ex: HttpExchange): Boolean {
+    private fun androidSdk(): String = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: throw IllegalStateException("ANDROID_HOME or ANDROID_SDK_ROOT is not configured")\n\n    private fun approved(body: String): Boolean = Regex(""""approved"\\s*:\\s*true""").containsMatchIn(body)
+
+    private fun authorized(ex: HttpExchange): Boolean {
         if (!ex.remoteAddress.address.isLoopbackAddress) { respond(ex, 403, """{"ok":false,"error":"Loopback only"}"""); return false }
         val supplied = ex.requestHeaders.getFirst("Authorization") ?: ""
         val ok = MessageDigest.isEqual(supplied.toByteArray(), "Bearer $token".toByteArray())

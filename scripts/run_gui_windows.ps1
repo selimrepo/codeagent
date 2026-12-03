@@ -1,10 +1,16 @@
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$MsysRoot = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { "C:\msys64" }
-$Bash = Join-Path $MsysRoot "usr\bin\bash.exe"
-if (-not (Test-Path $Bash)) { throw "MSYS2 not found. Run scripts\install_gui_windows.ps1 first." }
-$env:MSYSTEM = "UCRT64"
-$env:CHERE_INVOKING = "1"
-$env:CODEAGENT_REPO_WIN = $RepoRoot
-& $Bash -lc 'cd "$(cygpath -u "$CODEAGENT_REPO_WIN")" && exec python -m codeagent.gui'
+$Standalone = Join-Path $RepoRoot "dist\CodeAgentDesktop.exe"
+if (-not (Test-Path $Standalone)) { $Standalone = Join-Path $RepoRoot "CodeAgentDesktop.exe" }
+if (Test-Path $Standalone) {
+    Start-Process -FilePath $Standalone
+    exit 0
+}
+if (-not (Get-Command py -ErrorAction SilentlyContinue)) {
+    throw "Standalone CodeAgentDesktop.exe not found. Download the CodeAgent-Windows-Standalone artifact, or install Python 3.12+ for source mode."
+}
+Set-Location $RepoRoot
+py -3.12 -m pip install -e .
+if ($LASTEXITCODE -ne 0) { throw "CodeAgent install failed." }
+py -3.12 -m codeagent.desktop
 exit $LASTEXITCODE

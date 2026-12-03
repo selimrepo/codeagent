@@ -131,7 +131,8 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                     if (!list.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) { list.destroyForcibly(); throw IllegalStateException("Emulator list timed out") }
                     val avds = list.inputStream.bufferedReader().use { it.readLines() }
                     if (avd !in avds) throw IllegalArgumentException("AVD name is not installed")
-                    val process = ProcessBuilder(emulator.absolutePath, "-avd", avd, "-no-snapshot-load").start()
+                    val process = ProcessBuilder(emulator.absolutePath, "-avd", avd, "-no-snapshot-load")
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"started":true,"pid":${process.pid()}}}""")
                 }
                 "android.gradle.run" -> {
@@ -143,6 +144,8 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                     val root = java.io.File(project.basePath ?: throw IllegalStateException("Project path unavailable"))
                     val wrapper = java.io.File(root, if (SystemInfo.isWindows) "gradlew.bat" else "gradlew")
                     if (!wrapper.isFile) throw IllegalStateException("Gradle wrapper not found in project root")
+                    gradleRuns.entries.removeIf { it.value.exitCode != null || it.value.timedOut }
+                    if (gradleRuns.size >= 30) throw IllegalStateException("Too many retained Gradle task runs; restart the IDE bridge to clear them")
                     val idRun = UUID.randomUUID().toString()
                     val log = java.io.File(System.getProperty("java.io.tmpdir"), "codeagent-gradle-$idRun.log")
                     val commandLine = if (SystemInfo.isWindows) listOf("cmd.exe", "/c", wrapper.absolutePath, task) else listOf(wrapper.absolutePath, task)
@@ -160,7 +163,7 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                     val taskId = Regex(""""taskId"\s*:\s*"([a-f0-9-]{36})"""").find(body)?.groupValues?.get(1)
                         ?: throw IllegalArgumentException("Gradle taskId is required")
                     val run = gradleRuns[taskId] ?: throw IllegalArgumentException("Unknown Gradle taskId")
-                    val output = if (run.logFile.isFile) run.logFile.readText().takeLast(24000) else ""
+                    val output = if (run.logFile.isFile) readTail(run.logFile, 24000) else ""
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"running":${run.exitCode == null && !run.timedOut},"exitCode":${run.exitCode ?: -1},"timedOut":${run.timedOut},"output":"${escape(output)}"}}""")
                 }
                 "jetbrains.android.sdk" -> {
@@ -170,6 +173,14 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                 else -> respond(ex, 400, """{"id":"$id","ok":false,"error":"Unsupported command: ${escape(command)}"}""")
             }
         } catch (e: Exception) { respond(ex, 200, """{"id":"$id","ok":false,"error":"${escape(e.message ?: "Command failed")}"}""") }
+    }
+
+    private fun readTail(file: java.io.File, maxBytes: Int): String = java.io.RandomAccessFile(file, "r").use { raf ->
+        val start = (raf.length() - maxBytes).coerceAtLeast(0)
+        raf.seek(start)
+        val data = ByteArray((raf.length() - start).toInt())
+        raf.readFully(data)
+        String(data, Charsets.UTF_8)
     }
 
     private fun androidSdk(): String = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
@@ -192,5 +203,5 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
         ex.responseBody.use { it.write(data) }
     }
     private fun escape(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
-    override fun dispose() { server?.stop(0); server = null; executor?.shutdownNow(); executor = null; gradleExecutor?.shutdownNow(); gradleExecutor = null; gradleRuns.values.forEach { if (it.exitCode == null) it.process.destroyForcibly() }; gradleRuns.clear() }
+    override fun dispose() { server?.stop(0); server = null; executor?.shutdownNow(); executor = null; gradleExecutor?.shutdownNow(); gradleExecutor = null; gradleRuns.values.forEach { if (it.exitCode == null) it.process.destroyForcibly(); it.logFile.delete() }; gradleRuns.clear() }
 }

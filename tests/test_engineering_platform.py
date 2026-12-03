@@ -152,7 +152,7 @@ def test_engineering_pipeline_debugger_repair_requires_second_approval(tmp_path,
     root = repo(tmp_path)
     class FakeClient:
         counts = {"developer": 0, "tester": 0, "reviewer": 0}
-        def __init__(self, base_url, api_key, model, timeout):
+        def __init__(self, base_url, api_key, model, timeout, **kwargs):
             self.model = model
         async def complete(self, messages, tools):
             if self.model == "architect":

@@ -193,6 +193,18 @@ def engineering(action: str = typer.Argument(..., help="run|resume|status"),
         raise typer.Exit(code=1) from exc
 
 @app.command()
+def models():
+    """Show effective independent model profiles for the five engineering roles."""
+    settings = Settings()
+    profiles = {}
+    for role in ("architect", "developer", "tester", "reviewer", "debugger"):
+        profile = settings.role_profile(role)
+        profile.pop("api_key", None)
+        profiles[role] = profile
+    console.print_json(json.dumps(profiles, ensure_ascii=False))
+
+
+@app.command()
 def eval_record(workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
                 task: str = typer.Option(..., "--task"), agent: str = typer.Option(..., "--agent"),
                 success: bool = typer.Option(False, "--success/--failure"),

@@ -50,6 +50,7 @@ async function execute(command: string, args: any): Promise<unknown> {
       return tasks.map(t => ({ name: t.name, source: t.source, group: t.group?.id ?? null, definition: t.definition }));
     }
     case "vscode.tasks.run": {
+      if (args?.approved !== true) throw new Error("Task execution requires approved=true");
       if (typeof args?.name !== "string" || args.name.length > 200) throw new Error("A valid task name is required");
       const tasks = await vscode.tasks.fetchTasks();
       const matches = tasks.filter(t => t.name === args.name);
@@ -61,6 +62,7 @@ async function execute(command: string, args: any): Promise<unknown> {
       return { active: !!vscode.debug.activeDebugSession, session: vscode.debug.activeDebugSession?.name ?? null,
         type: vscode.debug.activeDebugSession?.type ?? null, configuration: vscode.debug.activeDebugSession?.configuration ?? null };
     case "vscode.debug.start": {
+      if (args?.approved !== true) throw new Error("Debug launch requires approved=true");
       if (typeof args?.configuration !== "string" || args.configuration.length > 200) throw new Error("A launch configuration name is required");
       const folders = vscode.workspace.workspaceFolders ?? [];
       if (folders.length !== 1) throw new Error("Debug start requires exactly one workspace folder");

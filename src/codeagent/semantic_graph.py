@@ -25,6 +25,8 @@ TYPE_PATTERNS = [
     r"\b([A-Z][A-Za-z0-9_]*)\s+([a-z_][A-Za-z0-9_]*)\s*(?:=|;|,)",
     r"\b(?:const|let|var)\s+([a-z_][A-Za-z0-9_]*)\s*:\s*([A-Z][A-Za-z0-9_]*)",
     r"\b(?:const|let|var)\s+([a-z_][A-Za-z0-9_]*)\s*=\s*new\s+([A-Z][A-Za-z0-9_]*)",
+    r"\\b([a-z_][A-Za-z0-9_]*)\\s*:\\s*([A-Z][A-Za-z0-9_]*)",
+    r"\\b([a-z_][A-Za-z0-9_]*)\\s*=\\s*([A-Z][A-Za-z0-9_]*)\\s*\\(",
 ]
 
 class SemanticCallGraph:

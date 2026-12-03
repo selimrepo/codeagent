@@ -1,0 +1,10 @@
+<idea-plugin>
+  <id>com.codeagent.ide-bridge</id>
+  <name>CodeAgent IDE Bridge</name>
+  <vendor>CodeAgent</vendor>
+  <description>Authenticated loopback IDE control for IntelliJ IDEA and Android Studio.</description>
+  <depends>com.intellij.modules.platform</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <projectService serviceImplementation="com.codeagent.jetbrains.CodeAgentProjectService"/>
+  </extensions>
+</idea-plugin>

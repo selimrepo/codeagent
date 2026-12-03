@@ -60,7 +60,7 @@ Android Studio and Unity integrations can use any MCP client/bridge that launche
 - Patch staging, preview, SHA-256 integrity, base-HEAD validation and explicit apply approval.
 - Git worktree task branches, checkpoints, rollback and cleanup.
 - Architect, Developer, Tester, Reviewer and Debugger role state machine with dependencies and bounded scheduler.
-- MCP stdio tools/list and tools/call.
+- MCP stdio tools/list and tools/call, including symbol/call search, worktree lifecycle and staged patch preview tools.
 - Evaluation metrics for success, tests, coverage, regression and duration.
 
 ## Security and honest limitations

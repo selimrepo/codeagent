@@ -342,6 +342,13 @@ namespace CodeAgent.Editor
             SessionState.SetBool("CodeAgent.Approved", true);
             Debug.LogWarning("[CodeAgent] One mutation approved. This approval expires after one mutating command or Editor restart.");
         }
+        [MenuItem("Tools/CodeAgent/Copy bridge token")]
+        private static void CopyToken()
+        {
+            EditorGUIUtility.systemCopyBuffer = token;
+            Debug.Log("[CodeAgent] Bridge token copied to clipboard. Set CODEAGENT_UNITY_TOKEN to this value.");
+        }
+
         [MenuItem("Tools/CodeAgent/Regenerate bridge token")]
         private static void RegenerateToken()
         {

@@ -37,7 +37,7 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
             gradleExecutor = Executors.newSingleThreadExecutor()
             http.executor = executor
             http.createContext("/v1/health") { ex ->
-                if (authorized(ex)) respond(ex, 200, """{"ok":true,"adapter":"jetbrains","version":"1.0.0","capabilities":["project","run-configurations","execution","android-sdk","adb","debugger"]}""")
+                if (authorized(ex)) respond(ex, 200, """{"ok":true,"adapter":"jetbrains","version":"1.0.0","capabilities":["project","run-configurations","execution","android-sdk","adb","emulator","gradle","debugger"]}""")
             }
             http.createContext("/v1/command") { ex -> handleCommand(ex) }
             http.start()

@@ -14,7 +14,8 @@ from .orchestrator import MultiAgentOrchestrator
 from .patch_engine import PatchEngine
 from .sandbox import DockerSandbox, SandboxLimits
 from .worktrees import WorktreeManager
-from .semantic_graph import SemanticCallGraph\nfrom .tools import Tool, build_registry
+from .semantic_graph import SemanticCallGraph
+from .tools import Tool, build_registry
 
 ROLE_PROMPTS = {
  "architect": "You are the Architect. Inspect the task and repository context, identify impacted modules, contracts, risks and acceptance criteria. Return a concise actionable implementation plan. Do not write code.",
@@ -35,6 +36,7 @@ class EngineeringPipeline:
         self.worktrees = WorktreeManager(self.root)
         self.orchestrator = MultiAgentOrchestrator(self.root / ".codeagent")
         self.evaluation = EvaluationEngine(self.root / ".codeagent")
+        self.tools = None
         self.clients = {
             role: ChatClient(settings.base_url, settings.api_key,
                 getattr(settings, f"{role}_model") or settings.model, settings.request_timeout)
@@ -43,6 +45,9 @@ class EngineeringPipeline:
 
     async def close(self) -> None:
         await asyncio.gather(*(client.close() for client in self.clients.values()))
+        if self.tools is not None:
+            self.tools.close()
+            self.tools = None
         self.orchestrator.close()
         self.evaluation.close()
 
@@ -86,7 +91,7 @@ class EngineeringPipeline:
                    "search_code", "list_symbols", "recall", "semantic_calls"}
         specs = [spec for spec in self.tools.specs() if spec["function"]["name"] in allowed]
         messages = [
-            {"role": "system", "content": ROLE_PROMPTS[role] + "\\nYou have read-only repository tools. Inspect evidence before conclusions. Never write files or claim commands ran."},
+            {"role": "system", "content": ROLE_PROMPTS[role] + "\nYou have read-only repository tools. Inspect evidence before conclusions. Never write files or claim commands ran."},
             {"role": "user", "content": prompt},
         ]
         for _ in range(8):
@@ -107,7 +112,7 @@ class EngineeringPipeline:
                     output = f"TOOL_ERROR: {type(exc).__name__}: {exc}"
                 messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
                                  "name": name, "content": output[:16000]})
-        return "Role step limit reached. Evidence gathered:\\n" + (messages[-1].get("content") or "")
+        return "Role step limit reached. Evidence gathered:\n" + (messages[-1].get("content") or "")
 
     def _role_task(self, role: str, title: str, dependencies: list[str]) -> dict:
         return self.orchestrator.create(role, title, dependencies=dependencies)
@@ -194,6 +199,7 @@ class EngineeringPipeline:
             raise PermissionError("Running tests requires --allow-shell and the Docker sandbox.")
         run_id = uuid.uuid4().hex
         wt = self.worktrees.create(task)
+        self._open_tools(Path(wt["path"]))
         architect = self._role_task("architect", f"Architecture: {task}", [])
         developer = self._role_task("developer", f"Implement: {task}", [architect["id"]])
         tester = self._role_task("tester", f"Test: {task}", [developer["id"]])
@@ -249,6 +255,7 @@ class EngineeringPipeline:
             raise PermissionError("Explicit --approve-patch is required.")
         state["approved"] = True
         self._save(state)
+        self._open_tools(Path(state["worktree_path"]))
         patch_engine = PatchEngine(Path(state["worktree_path"]), state_dir=self.state_dir / run_id / "patches")
         tasks = {role: self.orchestrator.get(task_id) for role, task_id in state["role_tasks"].items()}
         return await self._continue_approved(state, patch_engine, tasks["tester"], tasks["reviewer"], tasks["debugger"])

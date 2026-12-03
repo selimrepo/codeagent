@@ -88,37 +88,60 @@ class EngineeringPipeline:
             raise ValueError("Developer response is not a complete unified diff")
         return diff
 
-    def _repository_context(self, worktree: Path) -> str:
+    def _repository_context(self, worktree: Path, task: str) -> str:
         ignored = {".git", ".venv", "venv", "node_modules", "target", "build", "dist", ".codeagent"}
-        files = []
+        source_suffixes = {".py", ".java", ".kt", ".kts", ".cpp", ".cc", ".c", ".h", ".hpp",
+                           ".rs", ".cs", ".ts", ".tsx", ".js", ".jsx", ".go", ".scala", ".sql"}
+        tokens = {x.casefold() for x in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", task)}
+        files: list[str] = []
+        scored: list[tuple[int, str, str]] = []
         for path in sorted(worktree.rglob("*")):
             if path.is_symlink() or not path.is_file():
                 continue
             rel = path.relative_to(worktree)
             if any(part in ignored for part in rel.parts):
                 continue
-            files.append(rel.as_posix())
-            if len(files) >= 250:
+            name = rel.as_posix()
+            files.append(name)
+            if path.suffix.lower() not in source_suffixes or path.stat().st_size > 80000:
+                continue
+            try:
+                source = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            folded = source.casefold()
+            score = sum(3 for token in tokens if token in name.casefold())
+            score += sum(1 for token in tokens if token in folded)
+            if score:
+                scored.append((score, name, source))
+            if len(files) >= 400:
                 break
-        sections = ["Repository files (first 250):\n" + "\n".join(files)]
+        sections = ["Repository files (first 400):\n" + "\n".join(files)]
         manifests = {"README.md", "pyproject.toml", "package.json", "Cargo.toml", "build.gradle",
                      "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml",
                      "go.mod", "Directory.Build.props", "global.json"}
         for rel in files:
             if Path(rel).name in manifests or rel.lower().endswith((".sln", ".csproj")):
                 try:
-                    data = (worktree / rel).read_text(encoding="utf-8", errors="replace")[:5000]
+                    data = (worktree / rel).read_text(encoding="utf-8", errors="replace")[:3500]
                     sections.append(f"\n--- {rel} ---\n{data}")
                 except OSError:
                     continue
-                if sum(map(len, sections)) > 24000:
+                if sum(map(len, sections)) > 14000:
                     break
+        for _, rel, source in sorted(scored, reverse=True)[:12]:
+            sections.append(f"\n--- relevant source: {rel} ---\n{source[:4500]}")
+            if sum(map(len, sections)) > 30000:
+                break
         try:
             graph = SemanticCallGraph(worktree)
             try:
                 stats = graph.index()
                 sections.append(f"\nStatic graph summary: {json.dumps(stats)}")
-                sections.append("Top symbols: " + json.dumps(graph.symbols(limit=100), ensure_ascii=False)[:12000])
+                relevant = []
+                for token in sorted(tokens)[:8]:
+                    relevant.extend(graph.symbols(token, 20))
+                sections.append("Relevant symbols: " + json.dumps(relevant[:100], ensure_ascii=False)[:8000])
             finally:
                 graph.close()
         except Exception as exc:

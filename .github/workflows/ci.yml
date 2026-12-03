@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, implementation, engineering-platform-v03]
+    branches: [main, implementation, engineering-platform-v03, native-windows-desktop-v2]
   pull_request:
     branches: [main]
 permissions:
@@ -18,3 +18,23 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: ruff check --select F src tests
       - run: pytest -q
+
+  windows-standalone:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build standalone Windows executables
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - name: Upload standalone desktop package
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeAgent-Windows-Standalone
+          path: |
+            dist/CodeAgentDesktop.exe
+            dist/codeagent.exe
+          if-no-files-found: error
+          retention-days: 30

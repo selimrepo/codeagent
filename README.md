@@ -103,3 +103,13 @@ codeagent semantic-graph --workspace D:\\MyProject --symbol Render
 The graph resolves simple cross-file imports and receiver types and labels edges as resolved, ambiguous or unresolved with confidence. It is a conservative Tree-sitter static-analysis layer, not full compiler type inference: overload resolution, generic substitution, virtual dispatch, reflection, macros and dynamic language semantics can remain unresolved. Unknown calls are not guessed.
 
 The automated lifecycle requires both `--allow-write` and explicit `--approve-patch` on resume. Test execution additionally requires `--allow-shell`, an available Docker daemon, and the prebuilt sandbox image. No network is available inside the test container. Use disposable worktrees/VMs for untrusted code; Docker shares the host kernel.
+
+Each role now has a bounded read-only tool loop (repository listing, file reading, text/FTS search, symbols and semantic call graph). The Developer cannot write through those tools: source edits are emitted as a diff and remain staged until a human approves them. Tester and Reviewer execute concurrently after patch application; Debugger and the next Developer iteration are scheduled only when a gate fails.
+
+Inspect a persisted run and its role states at any time:
+
+```powershell
+codeagent engineering status --workspace D:\\MyProject --id RUN_ID
+```
+
+The MCP server also exposes `start_engineering_task` and `engineering_status`. Starting through MCP only creates a worktree and stages a patch; applying it still requires the explicit CLI approval step above. Run the MCP server with `--allow-write` to enable task creation, and `--allow-shell` if the eventual test command will run in Docker.

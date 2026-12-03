@@ -160,7 +160,7 @@ class EngineeringPipeline:
         tester = self._role_task("tester", f"Test: {task}", [developer["id"]])
         reviewer = self._role_task("reviewer", f"Review: {task}", [developer["id"]])
         debugger = self._role_task("debugger", f"Debug: {task}", [tester["id"], reviewer["id"]])
-        repo_context = self._repository_context(Path(wt["path"]))
+        repo_context = self._repository_context(Path(wt["path"]), task)
         state = {
             "id": run_id, "task": task, "worktree_id": wt["id"], "worktree_path": wt["path"],
             "phase": "planning", "created": time.time(), "test_command": test_command,

@@ -37,10 +37,14 @@ class EngineeringPipeline:
         self.orchestrator = MultiAgentOrchestrator(self.root / ".codeagent")
         self.evaluation = EvaluationEngine(self.root / ".codeagent")
         self.tools = None
+        self.profiles = {role: settings.role_profile(role) for role in ROLE_PROMPTS}
         self.clients = {
-            role: ChatClient(settings.base_url, settings.api_key,
-                getattr(settings, f"{role}_model") or settings.model, settings.request_timeout)
-            for role in ROLE_PROMPTS
+            role: ChatClient(
+                profile["base_url"], profile["api_key"], profile["model"], profile["timeout"],
+                temperature=profile["temperature"], max_tokens=profile["max_tokens"],
+                context_size=profile["context_size"], max_concurrency=profile["max_concurrency"],
+            )
+            for role, profile in self.profiles.items()
         }
 
     async def close(self) -> None:
@@ -212,6 +216,7 @@ class EngineeringPipeline:
             "max_iterations": max(1, min(max_iterations, 4)), "iteration": 0,
             "role_tasks": {x["role"]: x["id"] for x in (architect, developer, tester, reviewer, debugger)},
             "evidence": [], "patch_id": None, "approved": False,
+            "model_profiles": {role: {k: v for k, v in profile.items() if k != "api_key"} for role, profile in self.profiles.items()},
         }
         self._save(state)
         self._transition(architect, "running")

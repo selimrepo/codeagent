@@ -156,7 +156,7 @@ def test_engineering_pipeline_debugger_repair_requires_second_approval(tmp_path,
                 self.counts["developer"] += 1
                 before, after = ("before", "middle") if self.counts["developer"] == 1 else ("middle", "after")
                 return {"content": chr(10).join([
-                    f"diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt",
+                    "diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt",
                     "@@ -1 +1 @@", f"-{before}", f"+{after}"])}
             if self.model == "tester":
                 self.counts["tester"] += 1

@@ -1,0 +1,77 @@
+name: Cross-platform release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build Linux standalone binaries
+        run: bash scripts/build_linux.sh
+      - name: Upload Linux release package
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeAgent-Linux-x86_64
+          path: |
+            release/CodeAgent-linux-x86_64.tar.gz
+            release/SHA256SUMS-linux.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build standalone Windows executables
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - name: Package Windows release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Compress-Archive -Path dist/CodeAgentDesktop.exe, dist/codeagent.exe -DestinationPath release/CodeAgent-Windows-x86_64.zip -Force
+          Get-FileHash release/CodeAgent-Windows-x86_64.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  CodeAgent-Windows-x86_64.zip" } | Set-Content release/SHA256SUMS-windows.txt
+      - name: Upload Windows release package
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeAgent-Windows-x86_64
+          path: |
+            release/CodeAgent-Windows-x86_64.zip
+            release/SHA256SUMS-windows.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: CodeAgent-*
+          merge-multiple: true
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/CodeAgent-linux-x86_64.tar.gz
+            release-assets/CodeAgent-Windows-x86_64.zip
+            release-assets/SHA256SUMS-linux.txt
+            release-assets/SHA256SUMS-windows.txt

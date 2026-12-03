@@ -8,7 +8,8 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Any
-from .tree_index import TreeSitterIndex\nfrom .lsp import LSPResolver
+from .tree_index import TreeSitterIndex
+from .lsp import LSPResolver
 
 IMPORT_PATTERNS = {
     "python": [r"(?m)^\s*from\s+([\w.]+)\s+import\s+([\w, *]+)", r"(?m)^\s*import\s+([\w.]+)"],

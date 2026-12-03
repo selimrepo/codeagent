@@ -762,7 +762,8 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
             return
         for line in process.stdout:
             GLib.idle_add(self._append_live_log, "[llama-server] " + line.rstrip("\n"))
-        return_code = process.wait()\n        GLib.idle_add(self._server_exited, return_code)
+        return_code = process.wait()
+        GLib.idle_add(self._server_exited, return_code)
 
     def _server_exited(self, return_code):
         self.server_status.set_text(f"llama-server exited · code {return_code}")

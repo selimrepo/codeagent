@@ -35,6 +35,14 @@ COMMANDS = {
 }
 
 
+READ_ONLY_COMMANDS = {
+    "unity": {"unity.status", "unity.hierarchy.list", "unity.selection.get"},
+    "vscode": {"vscode.status", "vscode.workspace.info", "vscode.diagnostics", "vscode.tasks.list",
+               "vscode.debug.status", "vscode.editor.active"},
+    "jetbrains": {"jetbrains.status", "jetbrains.run-configurations.list", "jetbrains.android.sdk", "android.adb.devices"},
+}
+
+
 class IDEControlError(RuntimeError):
     """IDE adapter unavailable or rejected the operation."""
 

@@ -57,6 +57,36 @@ def serve(workspace: Path | None = None, allow_write: bool = False, allow_shell:
         {**obj, "properties": {"patch_id": {"type": "string"}}, "required": ["patch_id"]},
         lambda patch_id: json.dumps(patches.preview(patch_id), ensure_ascii=False)))
 
+    def start_engineering_task(task: str, test_command: str = "") -> str:
+        from .engineering import EngineeringPipeline
+        async def execute():
+            pipeline = EngineeringPipeline(settings)
+            try:
+                result = await pipeline.run(task, test_command=test_command)
+                return json.dumps(result, ensure_ascii=False)
+            finally:
+                await pipeline.close()
+        return asyncio.run(execute())
+
+    def engineering_status(run_id: str) -> str:
+        from .engineering import EngineeringPipeline
+        pipeline = EngineeringPipeline(settings)
+        try:
+            return json.dumps(pipeline.status(run_id), ensure_ascii=False)
+        finally:
+            pipeline.orchestrator.close()
+            pipeline.evaluation.close()
+            for client in pipeline.clients.values():
+                asyncio.run(client.close())
+
+    registry.register(Tool("start_engineering_task",
+        "Start the five-role engineering lifecycle. It creates a worktree and stages a patch but never applies it; a human must approve through the CLI.",
+        {**obj, "properties": {"task": {"type": "string"}, "test_command": {"type": "string", "default": ""}}, "required": ["task"]},
+        start_engineering_task))
+    registry.register(Tool("engineering_status", "Inspect a persisted engineering run, staged patch preview and role states.",
+        {**obj, "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]},
+        engineering_status))
+
     tools = []
     for spec in registry.specs():
         fn = spec["function"]

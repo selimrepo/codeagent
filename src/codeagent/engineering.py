@@ -216,12 +216,20 @@ class EngineeringPipeline:
         self._save(state)
         self._transition(architect, "running")
         context = f"Task: {task}\nRepository root: {self.root}\nTask worktree: {wt['path']}\nRepository context:\n{repo_context}\n"
+        role_started = time.monotonic()
         plan = await self._ask("architect", context + "Produce architecture plan, impacted files, constraints and acceptance criteria.")
+        self.evaluation.record(task=task, agent="architect", success=bool(plan),
+            duration=time.monotonic() - role_started, regressions=None,
+            metadata={"run_id": run_id, "role_task_id": architect["id"]})
         self._transition(architect, "succeeded", {"plan": plan[:12000]})
         state["plan"] = plan
         self._transition(developer, "running")
+        role_started = time.monotonic()
         diff_text = await self._ask("developer", context + f"Architecture plan:\n{plan}\nReturn a complete unified diff only.")
         diff = self._diff_only(diff_text)
+        self.evaluation.record(task=task, agent="developer", success=True,
+            duration=time.monotonic() - role_started, regressions=None,
+            metadata={"run_id": run_id, "role_task_id": developer["id"], "patch_bytes": len(diff.encode())})
         self._transition(developer, "succeeded", {"diff_bytes": len(diff.encode())})
         patch_engine = PatchEngine(Path(wt["path"]), state_dir=self.state_dir / run_id / "patches")
         staged = patch_engine.stage(diff)
@@ -304,7 +312,12 @@ class EngineeringPipeline:
         state["iteration"] += 1
         self.evaluation.record(task=task, agent="tester", success=test_pass,
             tests_passed=1 if exit_ok else 0, tests_failed=0 if exit_ok else 1,
-            duration=0, metadata={"run_id": state["id"], "iteration": state["iteration"], "command": state["test_command"]})
+            duration=test_duration, regressions=None,
+            metadata={"run_id": state["id"], "iteration": state["iteration"], "command": state["test_command"],
+                      "sandbox_exit_zero": exit_ok, "gate_passed": test_pass})
+        self.evaluation.record(task=task, agent="reviewer", success=review_pass,
+            duration=parallel_duration, regressions=None,
+            metadata={"run_id": state["id"], "iteration": state["iteration"], "verdict": review_text[:2000]})
         if test_pass and review_pass:
             state["phase"] = "completed"
             state["final_status"] = "approved_and_tested"
@@ -318,15 +331,15 @@ class EngineeringPipeline:
             return self._public_state(state)
         if debugger["status"] == "queued":
             self._transition(debugger, "running")
-        debug = await self._ask("debugger", f"Task: {task}\nTest evidence:\n{sandbox_result}\nTester:\n{test_text}\nReviewer:\n{review_text}\nIdentify concrete fixes.")
-        self._transition(debugger, "succeeded", {"diagnosis": debug[:8000]})
+        debug_started = time.monotonic()\n        debug = await self._ask("debugger", f"Task: {task}\nTest evidence:\n{sandbox_result}\nTester:\n{test_text}\nReviewer:\n{review_text}\nIdentify concrete fixes.")
+        self.evaluation.record(task=task, agent="debugger", success=bool(debug),\n            duration=time.monotonic() - debug_started, regressions=None,\n            metadata={"run_id": state["id"], "iteration": state["iteration"]})\n        self._transition(debugger, "succeeded", {"diagnosis": debug[:8000]})
         dev_task = self._role_task("developer", f"Repair iteration {state['iteration']}: {task}", [debugger["id"]])
         state["role_tasks"]["developer"] = dev_task["id"]
         state["role_tasks"].setdefault("developer_iterations", []).append(dev_task["id"])
         self._transition(dev_task, "running")
-        next_diff_text = await self._ask("developer", f"Task: {task}\nExisting worktree: {worktree}\nPrevious patch:\n{state.get('patch_preview','')}\nDebugger diagnosis:\n{debug}\nTest output:\n{sandbox_result}\nReviewer findings:\n{review_text}\nReturn a corrective unified diff only.")
+        role_started = time.monotonic()\n        next_diff_text = await self._ask("developer", f"Task: {task}\nExisting worktree: {worktree}\nPrevious patch:\n{state.get('patch_preview','')}\nDebugger diagnosis:\n{debug}\nTest output:\n{sandbox_result}\nReviewer findings:\n{review_text}\nReturn a corrective unified diff only.")
         next_diff = self._diff_only(next_diff_text)
-        self._transition(dev_task, "succeeded", {"diff_bytes": len(next_diff.encode())})
+        self.evaluation.record(task=task, agent="developer", success=True,\n            duration=time.monotonic() - role_started, regressions=None,\n            metadata={"run_id": state["id"], "iteration": state["iteration"], "patch_bytes": len(next_diff.encode())})\n        self._transition(dev_task, "succeeded", {"diff_bytes": len(next_diff.encode())})
         staged = patch_engine.stage(next_diff)
         state["patch_id"] = staged["id"]
         state["patch_preview"] = staged["preview"]

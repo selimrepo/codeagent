@@ -70,14 +70,13 @@ def serve(workspace: Path | None = None, allow_write: bool = False, allow_shell:
 
     def engineering_status(run_id: str) -> str:
         from .engineering import EngineeringPipeline
-        pipeline = EngineeringPipeline(settings)
-        try:
-            return json.dumps(pipeline.status(run_id), ensure_ascii=False)
-        finally:
-            pipeline.orchestrator.close()
-            pipeline.evaluation.close()
-            for client in pipeline.clients.values():
-                asyncio.run(client.close())
+        async def execute():
+            pipeline = EngineeringPipeline(settings)
+            try:
+                return json.dumps(pipeline.status(run_id), ensure_ascii=False)
+            finally:
+                await pipeline.close()
+        return asyncio.run(execute())
 
     registry.register(Tool("start_engineering_task",
         "Start the five-role engineering lifecycle. It creates a worktree and stages a patch but never applies it; a human must approve through the CLI.",

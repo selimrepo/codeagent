@@ -50,6 +50,7 @@ class SemanticCallGraph:
 
     def close(self) -> None:
         self.syntax.close()
+        self.lsp.close()
         self.db.close()
 
     @staticmethod

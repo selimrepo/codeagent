@@ -29,7 +29,7 @@ COMMANDS = {
     },
     "jetbrains": {
         "jetbrains.status", "jetbrains.run-configurations.list",
-        "jetbrains.run-configurations.run", "jetbrains.android.sdk",
+        "jetbrains.run-configurations.run", "jetbrains.android.sdk", "android.adb.devices",
     },
 }
 

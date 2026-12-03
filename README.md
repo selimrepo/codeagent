@@ -114,3 +114,51 @@ codeagent semantic-graph --workspace D:\\MyProject --symbol Render
 ### Compiler-backed semantic resolution
 Tree-sitter provides syntax and source locations; it cannot infer full types by itself. For compiler-aware cross-file targets, configure language servers using `CODEAGENT_LSP_JAVA`, `CODEAGENT_LSP_KOTLIN`, `CODEAGENT_LSP_CPP`, `CODEAGENT_LSP_RUST`, `CODEAGENT_LSP_CSHARP`, `CODEAGENT_LSP_PYTHON`, and `CODEAGENT_LSP_TYPESCRIPT`. LSP server commands are operator-configured host processes, not Docker-sandboxed commands.
 
+
+
+## GTK4 desktop application
+
+CodeAgent includes an optional GTK4/PyGObject desktop control center. It provides a first-run wizard (prerequisite checks, workspace selection, five-role endpoint/model configuration and endpoint validation), a live overview, model diagnostics, engineering task launch, run status, explicit patch-approval confirmation and runtime concurrency settings.
+
+### Linux (Ubuntu 24.04+ recommended)
+
+GTK4/PyGObject are native system dependencies. From the repository root:
+
+```bash
+bash scripts/install_gui_linux.sh
+```
+
+Launch later with:
+
+```bash
+bash scripts/run_gui.sh
+```
+
+Or install the optional extra into an existing environment:
+
+```bash
+pip install -e ".[gui]"
+codeagent-gui
+```
+
+The installer uses Ubuntu's system GTK4/PyGObject packages and creates a virtual environment with `--system-site-packages`, which is the reliable way to expose distro-provided GI bindings to Python.
+
+### Windows
+
+The supported GTK4 route on Windows is WSL2 Ubuntu with WSLg. Run `powershell -ExecutionPolicy Bypass -File scripts/install_gui_windows.ps1`, clone the repository inside the WSL Linux filesystem, then execute `bash scripts/install_gui_linux.sh`. A native Windows PyGObject/GTK runtime is not installed automatically by pip and is not claimed to be supported by this installer.
+
+### First-run flow
+
+1. Check Python, Git, Docker and llama.cpp server availability (Docker and llama.cpp checks are informational until those capabilities are used).
+2. Select the project workspace.
+3. Configure default and per-role OpenAI-compatible endpoint/model IDs.
+4. Probe all five `/v1/models` endpoints and save the private workspace `.env`.
+5. Launch tasks, inspect run state and patch preview, then explicitly approve before applying a patch to the isolated worktree.
+
+The UI does not silently download large GGUF model files or launch arbitrary model binaries. Install llama.cpp and acquire model files from sources you trust; start each server yourself, then enter its API endpoint and advertised model ID in Model Profiles. Example:
+
+```bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 16384 -ngl 99
+```
+
+The desktop app invokes the same CodeAgent CLI and pipeline as terminal users. Long-running work is executed off the GTK main thread. The patch approval dialog is an explicit human gate; task runs still use isolated Git worktrees and Docker sandbox policy from the core engine.

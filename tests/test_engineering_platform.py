@@ -99,7 +99,12 @@ def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkey
     class FakeClient:
         def __init__(self, base_url, api_key, model, timeout):
             self.model = model
+            self.inspected = False
         async def complete(self, messages, tools):
+            if self.model == "architect" and not self.inspected:
+                self.inspected = True
+                return {"role": "assistant", "tool_calls": [{"id": "inspect-1",
+                    "type": "function", "function": {"name": "list_files", "arguments": "{}"}}]}
             if self.model == "architect":
                 return {"content": "Change a.txt while preserving API."}
             if self.model == "developer":

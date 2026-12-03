@@ -43,11 +43,19 @@ class LSPClient:
         self.reader = threading.Thread(target=self._read_loop, daemon=True)
         self.reader.start()
         root_uri = self.workspace.as_uri()
-        self._request("initialize", {
-            "processId": os.getpid(), "rootUri": root_uri, "workspaceFolders": [
-                {"uri": root_uri, "name": self.workspace.name}],
-            "capabilities": {"textDocument": {"definition": {"linkSupport": True}}}})
-        self._notify("initialized", {})
+        try:
+            self._request("initialize", {
+                "processId": os.getpid(), "rootUri": root_uri, "workspaceFolders": [
+                    {"uri": root_uri, "name": self.workspace.name}],
+                "capabilities": {"textDocument": {"definition": {"linkSupport": True}}}})
+            self._notify("initialized", {})
+        except Exception:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+            raise
 
     def _send(self, message: dict) -> None:
         body = json.dumps(message, separators=(",", ":")).encode("utf-8")

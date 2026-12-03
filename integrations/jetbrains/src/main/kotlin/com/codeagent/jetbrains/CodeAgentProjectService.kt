@@ -1,0 +1,92 @@
+package com.codeagent.jetbrains
+
+import com.intellij.execution.ProgramRunnerUtil
+import com.intellij.execution.RunManager
+import com.intellij.execution.executors.DefaultRunExecutor
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.ProjectComponent
+import com.intellij.openapi.project.Project
+import com.intellij.ide.util.PropertiesComponent
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.Executors
+
+class CodeAgentProjectService(private val project: Project) : ProjectComponent, Disposable {
+    private var server: HttpServer? = null
+    private val token: String = PropertiesComponent.getInstance(project).let { props ->
+        props.getValue("codeagent.bridge.token") ?: UUID.randomUUID().toString().replace("-", "").also { props.setValue("codeagent.bridge.token", it) }
+    }
+
+    override fun projectOpened() {
+        try {
+            val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 47833), 16)
+            http.executor = Executors.newFixedThreadPool(2)
+            http.createContext("/v1/health") { ex ->
+                if (authorized(ex)) respond(ex, 200, """{"ok":true,"adapter":"jetbrains","version":"1.0.0","capabilities":["project","run-configurations","execution","android-sdk"]}""")
+            }
+            http.createContext("/v1/command") { ex -> handleCommand(ex) }
+            http.start()
+            server = http
+        } catch (e: Exception) { System.err.println("[CodeAgent] Bridge startup failed: " + e.message) }
+    }
+
+    private fun handleCommand(ex: HttpExchange) {
+        if (!authorized(ex)) return
+        if (ex.requestMethod != "POST") { respond(ex, 405, """{"ok":false,"error":"POST required"}"""); return }
+        val bytes = ex.requestBody.use { it.readNBytes(65537) }
+        if (bytes.size > 65536) { respond(ex, 413, """{"ok":false,"error":"Payload too large"}"""); return }
+        val body = bytes.toString(Charsets.UTF_8)
+        val id = Regex(""""id"\s*:\s*"([^"]{1,128})"""").find(body)?.groupValues?.get(1) ?: ""
+        val command = Regex(""""command"\s*:\s*"([^"]{1,128})"""").find(body)?.groupValues?.get(1) ?: ""
+        val name = Regex(""""name"\s*:\s*"([^"]{1,200})"""").find(body)?.groupValues?.get(1) ?: ""
+        if (id.isBlank() || command.isBlank()) { respond(ex, 400, """{"ok":false,"error":"Invalid envelope"}"""); return }
+        try {
+            when (command) {
+                "jetbrains.status" -> respond(ex, 200, """{"id":"$id","ok":true,"result":{"project":"${escape(project.name)}","basePath":"${escape(project.basePath ?: "")}","disposed":${project.isDisposed}}}""")
+                "jetbrains.run-configurations.list" -> {
+                    val names = ApplicationManager.getApplication().runReadAction<List<String>> { RunManager.getInstance(project).allSettings.map { it.name } }
+                    val json = names.joinToString(",") { "\"${escape(it)}\"" }
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"configurations":[$json]}}""")
+                }
+                "jetbrains.run-configurations.run" -> {
+                    if (name.isBlank()) throw IllegalArgumentException("Exact run configuration name required")
+                    ApplicationManager.getApplication().invokeLater {
+                        try {
+                            val settings = RunManager.getInstance(project).allSettings.singleOrNull { it.name == name }
+                                ?: throw IllegalArgumentException("Configuration name must match exactly one run configuration")
+                            ProgramRunnerUtil.executeConfiguration(settings, DefaultRunExecutor.getRunExecutorInstance())
+                        } catch (e: Exception) { System.err.println("[CodeAgent] Run failed: " + e.message) }
+                    }
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"accepted":true,"configuration":"${escape(name)}"}}""")
+                }
+                "jetbrains.android.sdk" -> {
+                    val sdk = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: ""
+                    respond(ex, 200, """{"id":"$id","ok":true,"result":{"sdk":"${escape(sdk)}","available":${sdk.isNotBlank()}}}""")
+                }
+                else -> respond(ex, 400, """{"id":"$id","ok":false,"error":"Unsupported command: ${escape(command)}"}""")
+            }
+        } catch (e: Exception) { respond(ex, 200, """{"id":"$id","ok":false,"error":"${escape(e.message ?: "Command failed")}"}""") }
+    }
+
+    private fun authorized(ex: HttpExchange): Boolean {
+        if (!ex.remoteAddress.address.isLoopbackAddress) { respond(ex, 403, """{"ok":false,"error":"Loopback only"}"""); return false }
+        val supplied = ex.requestHeaders.getFirst("Authorization") ?: ""
+        val ok = MessageDigest.isEqual(supplied.toByteArray(), "Bearer $token".toByteArray())
+        if (!ok) respond(ex, 401, """{"ok":false,"error":"Unauthorized"}""")
+        return ok
+    }
+    private fun respond(ex: HttpExchange, status: Int, body: String) {
+        val data = body.toByteArray(Charsets.UTF_8)
+        ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        ex.responseHeaders.add("Cache-Control", "no-store")
+        ex.sendResponseHeaders(status, data.size.toLong())
+        ex.responseBody.use { it.write(data) }
+    }
+    private fun escape(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+    override fun dispose() { server?.stop(0); server = null }
+}

@@ -163,6 +163,18 @@ class EngineeringPipeline:
         self._save(state)
         return self._public_state(state) | {"message": "Patch staged. Inspect the preview, then resume with explicit --approve-patch."}
 
+    def status(self, run_id: str) -> dict[str, Any]:
+        state = self._load(run_id)
+        role_states = {}
+        for role, task_id in state.get("role_tasks", {}).items():
+            if isinstance(task_id, str):
+                try:
+                    item = self.orchestrator.get(task_id)
+                    role_states[role] = {"id": task_id, "status": item["status"], "attempts": item["attempts"]}
+                except KeyError:
+                    continue
+        return self._public_state(state) | {"role_states": role_states, "plan": state.get("plan", "")}
+
     async def resume(self, run_id: str, *, approve_patch: bool = False) -> dict[str, Any]:
         if not self.settings.allow_write:
             raise PermissionError("Resuming requires --allow-write.")

@@ -46,7 +46,7 @@ def save_desktop_config(workspace: Path) -> None:
     config = desktop_config_path()
     config.parent.mkdir(parents=True, exist_ok=True)
     temp = config.with_suffix(".json.tmp")
-    temp.write_text(json.dumps({"workspace": str(workspace)}, indent=2) + "\\n", encoding="utf-8")
+    temp.write_text(json.dumps({"workspace": str(workspace)}, indent=2) + "\n", encoding="utf-8")
     try:
         os.chmod(temp, 0o600)
     except OSError:

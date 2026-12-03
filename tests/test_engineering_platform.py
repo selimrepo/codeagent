@@ -97,7 +97,7 @@ def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkey
     root = repo(tmp_path)
 
     class FakeClient:
-        def __init__(self, base_url, api_key, model, timeout):
+        def __init__(self, base_url, api_key, model, timeout, **kwargs):
             self.model = model
             self.inspected = False
         async def complete(self, messages, tools):
@@ -246,3 +246,53 @@ def test_semantic_receiver_inference_supports_kotlin_and_cpp():
     assert inferred["view"] == "Widget"
     assert inferred["nativeView"] == "Widget"
     assert inferred["goView"] == "Widget"
+
+
+def test_role_profiles_route_to_distinct_llama_servers_and_generation_settings():
+    from codeagent.config import Settings
+    settings = Settings(
+        base_url="http://127.0.0.1:8080/v1", model="fallback",
+        architect_base_url="http://127.0.0.1:8081/v1", architect_model="qwen-architect",
+        developer_base_url="http://127.0.0.1:8082/v1", developer_model="qwen-coder",
+        developer_context_size=65536, developer_max_tokens=12000,
+        reviewer_temperature=0.0, role_max_concurrency=2,
+    )
+    architect = settings.role_profile("architect")
+    developer = settings.role_profile("developer")
+    reviewer = settings.role_profile("reviewer")
+    assert architect["base_url"] == "http://127.0.0.1:8081/v1"
+    assert architect["model"] == "qwen-architect"
+    assert developer["base_url"] == "http://127.0.0.1:8082/v1"
+    assert developer["context_size"] == 65536
+    assert developer["max_tokens"] == 12000
+    assert reviewer["temperature"] == 0.0
+    assert reviewer["base_url"] == settings.base_url
+    assert all(settings.role_profile(role)["max_concurrency"] == 2
+               for role in ("architect", "developer", "tester", "reviewer", "debugger"))
+
+
+def test_chat_client_sends_role_generation_parameters(monkeypatch):
+    import asyncio
+    from codeagent.llm import ChatClient
+    captured = {}
+    class Response:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+    async def post(url, json):
+        captured.update({"url": url, "payload": json})
+        return Response()
+    async def scenario():
+        client = ChatClient("http://127.0.0.1:8080/v1", "local", "coder",
+                            temperature=0.0, max_tokens=7000, context_size=32768)
+        monkeypatch.setattr(client.client, "post", post)
+        try:
+            result = await client.complete([{"role": "user", "content": "hi"}], [])
+            assert result["content"] == "ok"
+        finally:
+            await client.close()
+    asyncio.run(scenario())
+    assert captured["url"].endswith("/chat/completions")
+    assert captured["payload"]["model"] == "coder"
+    assert captured["payload"]["temperature"] == 0.0
+    assert captured["payload"]["max_tokens"] == 7000

@@ -19,6 +19,6 @@ Open a project, choose **Tools → CodeAgent: Copy Bridge Token**, and set `CODE
 - `jetbrains.run-configurations.list`
 - `jetbrains.run-configurations.run` (exact configured name; requires `arguments.approved=true`)
 - `jetbrains.android.sdk`
-- `android.adb.devices` (fixed ADB executable and fixed `devices -l` arguments; 8-second timeout)
+- `android.adb.devices` (fixed ADB executable and fixed `devices -l` arguments; 8-second timeout)\n- `android.emulator.list` / `android.emulator.start` (installed AVD discovery; start requires `approved=true`)\n- `android.gradle.run` / `android.gradle.status` (asynchronous wrapper execution; only `assembleDebug`, `assembleRelease`, `testDebugUnitTest`, `testReleaseUnitTest`, `lintDebug`, `lintRelease`, `bundleRelease`, and `connectedDebugAndroidTest` are allowed; start requires `approved=true`)
 
 The Android Studio build uses the same adapter. Arbitrary Gradle tasks, arbitrary process execution and debugger stepping are deliberately not exposed yet.

@@ -15,7 +15,7 @@ LANGUAGES = {
 SKIP = {".git",".venv","venv","node_modules","target","build","dist",".codeagent"}
 FUNCTION_TYPES = {"function_definition","function_declaration","method_definition","method_declaration",
  "function_item","function_signature_item","function","arrow_function","constructor_declaration",
- "class_declaration","class_definition","struct_item","interface_declaration","enum_declaration"}
+ "class_declaration","class_definition","class_specifier","struct_specifier","enum_specifier","struct_item","interface_declaration","enum_declaration"}
 CALL_TYPES = {"call_expression","call","method_invocation"}
 NAME_TYPES = {"identifier","type_identifier","field_identifier","property_identifier","name"}
 
@@ -81,7 +81,7 @@ class TreeSitterIndex:
                 continue
             lang=LANGUAGES.get(path.suffix.lower())
             if not lang: continue
-            rel=path.relative_to(self.workspace).as_posix()
+            rel=relative.as_posix()
             try:
                 raw=path.read_bytes()
                 if len(raw)>2_000_000 or b"\0" in raw:

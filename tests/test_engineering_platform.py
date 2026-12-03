@@ -104,7 +104,7 @@ def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkey
             if self.model == "architect":
                 return {"content": "Change a.txt while preserving API."}
             if self.model == "developer":
-                return {"content": "diff --git a/a.txt b/a.txt\\n--- a/a.txt\\n+++ b/a.txt\\n@@ -1 +1 @@\\n-before\\n+after\\n"}
+                return {"content": chr(10).join(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-before", "+after"])}
             if self.model == "tester":
                 return {"content": "TEST_VERDICT: PASS\\nObserved test command passed."}
             if self.model == "reviewer":

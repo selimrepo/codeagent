@@ -79,8 +79,15 @@ class LSPClient:
                 length = int(headers.get("content-length", "0"))
                 if length <= 0 or length > 8_000_000:
                     return
-                payload = self.process.stdout.read(length)
-                if len(payload) != length:
+                chunks = []
+                remaining = length
+                while remaining:
+                    chunk = self.process.stdout.read(remaining)
+                    if not chunk:
+                        return
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                payload = b"".join(chunks)
                     return
                 message = json.loads(payload.decode("utf-8"))
                 if "id" in message and "method" not in message:

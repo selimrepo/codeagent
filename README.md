@@ -76,14 +76,14 @@ codeagent eval-report --workspace .
 Patch application is intentionally separate from model tool execution and requires explicit operator approval.
 
 ## MCP IDE integration
-Run `codeagent mcp --workspace "D:\Projects\MyGame"` as an MCP stdio server. VS Code MCP config example:
+Run `codeagent mcp --workspace "D:\\Projects\\MyGame"` as an MCP stdio server. VS Code MCP config example:
 ```json
 {
   "servers": {
     "codeagent": {
       "type": "stdio",
       "command": "codeagent",
-      "args": ["mcp", "--workspace", "D:\Projects\MyGame"]
+      "args": ["mcp", "--workspace", "D:\\Projects\\MyGame"]
     }
   }
 }

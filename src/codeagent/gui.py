@@ -40,7 +40,11 @@ def read_env(path: Path) -> dict[str, str]:
 
 def write_env(path: Path, values: dict[str, str]) -> None:
     existing = read_env(path)
-    existing.update({k: v for k, v in values.items() if v is not None})
+    for key, value in values.items():
+        if value is None:
+            existing.pop(key, None)
+        else:
+            existing[key] = value
     content = "# CodeAgent desktop configuration. Keep this file private.\n"
     content += "".join(f'{key}="{value.replace(chr(34), chr(92)+chr(34))}"\n'
                        for key, value in sorted(existing.items()))
@@ -421,7 +425,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         pass
 
     def _save_fields(self):
-        updates = {key: widget.get_text().strip() for key, widget in self.fields.items()}
+        updates = {key: (widget.get_text().strip() or None) for key, widget in self.fields.items()}
         write_env(self.env_path, updates)
         self.env.update(updates)
         self._notify(f"Configuration saved: {self.env_path}")
@@ -487,7 +491,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
         if choice != 1:
             return
         self._run_async([sys.executable, "-m", "codeagent.cli", "engineering", "resume",
-                         "--workspace", str(self.root), "--id", run_id, "--approve-patch", "--allow-write"],
+                         "--workspace", str(self.root), "--id", run_id, "--approve-patch", "--allow-write", "--allow-shell"],
                         lambda code, out: self._set_output(self.task_output, code, out))
 
     def _run_async(self, command, callback):

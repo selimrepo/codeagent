@@ -137,7 +137,7 @@ bash scripts/run_gui.sh
 Or install the optional extra into an existing environment:
 
 ```bash
-pip install -e ".[gui]"
+pip install -e .
 codeagent-gui
 ```
 

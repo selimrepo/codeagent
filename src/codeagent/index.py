@@ -35,7 +35,6 @@ class CodeIndex:
         return ""
 
     def index(self) -> dict[str, int]:
-        seen: set[str] = set()
         added = changed = skipped = 0
         for file in self.workspace.rglob("*"):
             if file.is_symlink() or not file.is_file() or file.suffix.lower() not in CODE_SUFFIXES:
@@ -44,7 +43,6 @@ class CodeIndex:
             if any(part in SKIP_DIRS for part in relative.parts):
                 continue
             rel = relative.as_posix()
-            seen.add(rel)
             try:
                 raw = file.read_bytes()
                 if len(raw) > 1_000_000 or b"\x00" in raw:

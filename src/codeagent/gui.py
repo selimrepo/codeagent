@@ -329,7 +329,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
 
     def finish_setup(self, _button):
         self._save_fields()
-        workspace = Path(self.workspace_entry.get_text()).expanduser()
+        workspace = Path(self.workspace_entry.get_text()).expanduser() if hasattr(self, "workspace_entry") else self.root
         if not workspace.is_dir():
             self._notify("Workspace path is not an existing directory.")
             return
@@ -427,7 +427,7 @@ class CodeAgentWindow(Gtk.ApplicationWindow):
     def _save_fields(self):
         updates = {key: (widget.get_text().strip() or None) for key, widget in self.fields.items()}
         write_env(self.env_path, updates)
-        self.env.update(updates)
+        self.env = read_env(self.env_path)
         self._notify(f"Configuration saved: {self.env_path}")
 
     def probe_models(self, _button):

@@ -59,7 +59,7 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
                     respond(ex, 200, """{"id":"$id","ok":true,"result":{"configurations":[$json]}}""")
                 }
                 "jetbrains.run-configurations.run" -> {
-                    if (!Regex(""""approved"\\s*:\\s*true""").containsMatchIn(body)) throw SecurityException("Run configuration execution requires approved=true")
+                    if (!Regex(""""approved"\s*:\s*true""").containsMatchIn(body)) throw SecurityException("Run configuration execution requires approved=true")
                     if (name.isBlank()) throw IllegalArgumentException("Exact run configuration name required")
                     ApplicationManager.getApplication().invokeLater {
                         try {

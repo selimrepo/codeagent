@@ -32,3 +32,10 @@ def test_command_allowlist_rejects_arbitrary_command(monkeypatch):
 def test_unknown_adapter_is_rejected():
     with pytest.raises(ValueError, match="Unsupported IDE"):
         IDEControlClient._config("unknown")
+
+
+def test_mutating_command_requires_operator_permission(monkeypatch):
+    monkeypatch.setenv("CODEAGENT_UNITY_TOKEN", "secret")
+    import asyncio
+    with pytest.raises(PermissionError, match="--allow-write"):
+        asyncio.run(IDEControlClient().execute("unity", "unity.gameobject.create", {"name": "Enemy"}))

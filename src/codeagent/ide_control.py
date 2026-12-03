@@ -5,6 +5,7 @@ an explicitly configured loopback adapter and rejects non-loopback endpoints.
 """
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from urllib.parse import urlparse
@@ -75,7 +76,7 @@ class IDEControlClient:
         envelope = {
             "id": uuid.uuid4().hex,
             "command": command,
-            "arguments": arguments or {},
+            "arguments": json.dumps(arguments or {}) if ide == "unity" else (arguments or {}),
         }
         try:
             async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:

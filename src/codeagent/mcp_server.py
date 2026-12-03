@@ -17,7 +17,7 @@ PROTOCOL = "2024-11-05"
 def serve(workspace: Path | None = None, allow_write: bool = False, allow_shell: bool = False) -> None:
     settings = Settings(workspace=workspace or Path.cwd(), allow_write=allow_write, allow_shell=allow_shell)
     root = settings.resolved_workspace()
-    registry = build_registry(root, allow_write=allow_write, allow_shell=allow_shell,
+    registry = build_registry(root, allow_write=False, allow_shell=False,
         max_file_bytes=settings.max_file_bytes, sandbox_image=settings.sandbox_image,
         sandbox_memory=settings.sandbox_memory, sandbox_cpus=settings.sandbox_cpus,
         sandbox_timeout=settings.sandbox_timeout)
@@ -114,7 +114,10 @@ def serve(workspace: Path | None = None, allow_write: bool = False, allow_shell:
                 elif method == "tools/call":
                     params = msg.get("params", {})
                     try:
-                        output = registry.execute(params.get("name", ""), json.dumps(params.get("arguments", {})))
+                        name = params.get("name", "")
+                        if name in {"write_file", "run_command"}:
+                            raise PermissionError("MCP source writes and commands are disabled; use the staged patch and explicit CLI approval workflow.")
+                        output = registry.execute(name, json.dumps(params.get("arguments", {})))
                         result = {"content": [{"type": "text", "text": output}], "isError": False}
                     except Exception as exc:
                         result = {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}

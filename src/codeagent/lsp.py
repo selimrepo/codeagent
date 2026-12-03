@@ -10,6 +10,7 @@ import os
 import queue
 import shlex
 import subprocess
+import time
 import threading
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -86,7 +87,7 @@ class LSPClient:
         request_id = self.next_id
         self.next_id += 1
         self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
-        deadline = __import__("time").monotonic() + self.timeout
+        deadline = time.monotonic() + self.timeout
         while True:
             remaining = deadline - __import__("time").monotonic()
             if remaining <= 0:

@@ -156,11 +156,20 @@ class EngineeringPipeline:
                 cpus=self.settings.sandbox_cpus, timeout=self.settings.sandbox_timeout))
             sandbox_result = sandbox.run(state["test_command"])
             exit_ok = sandbox_result.startswith("exit_code=0")
+        developer_id = state["role_tasks"]["developer"]
         test_task = self.orchestrator.get(tester["id"])
         review_task = self.orchestrator.get(reviewer["id"])
+        if test_task["status"] != "queued":
+            test_task = self._role_task("tester", f"Test iteration {state['iteration'] + 1}: {task}", [developer_id])
+        if review_task["status"] != "queued":
+            review_task = self._role_task("reviewer", f"Review iteration {state['iteration'] + 1}: {task}", [developer_id])
+        if debugger["status"] != "queued":
+            debugger = self._role_task("debugger", f"Debug iteration {state['iteration'] + 1}: {task}", [test_task["id"], review_task["id"]])
+        state["role_tasks"]["tester"] = test_task["id"]
+        state["role_tasks"]["reviewer"] = review_task["id"]
+        state["role_tasks"]["debugger"] = debugger["id"]
         for item in (test_task, review_task):
-            if item["status"] == "queued":
-                self._transition(item, "running")
+            self._transition(item, "running")
         test_prompt = f"Task: {task}\nCommand: {state['test_command'] or 'not supplied'}\nObserved sandbox output:\n{sandbox_result}\nAssess what passed and failed; don't infer coverage."
         review_prompt = f"Task: {task}\nPlan:\n{state.get('plan','')}\nPatch:\n{state.get('patch_preview','')}\nTest evidence:\n{sandbox_result}\nApprove only if code quality and evidence are sufficient."
         test_text, review_text = await asyncio.gather(
@@ -190,11 +199,9 @@ class EngineeringPipeline:
             self._transition(debugger, "running")
         debug = await self._ask("debugger", f"Task: {task}\nTest evidence:\n{sandbox_result}\nTester:\n{test_text}\nReviewer:\n{review_text}\nIdentify concrete fixes.")
         self._transition(debugger, "succeeded", {"diagnosis": debug[:8000]})
-        dev_task = self.orchestrator.get(state["role_tasks"]["developer"])
-        if dev_task["status"] == "succeeded":
-            # A new developer attempt is a distinct role task and context, linked to the debugger result.
-            dev_task = self._role_task("developer", f"Repair iteration {state['iteration']}: {task}", [debugger["id"]])
-            state["role_tasks"].setdefault("developer_iterations", []).append(dev_task["id"])
+        dev_task = self._role_task("developer", f"Repair iteration {state['iteration']}: {task}", [debugger["id"]])
+        state["role_tasks"]["developer"] = dev_task["id"]
+        state["role_tasks"].setdefault("developer_iterations", []).append(dev_task["id"])
         self._transition(dev_task, "running")
         next_diff_text = await self._ask("developer", f"Task: {task}\nExisting worktree: {worktree}\nPrevious patch:\n{state.get('patch_preview','')}\nDebugger diagnosis:\n{debug}\nTest output:\n{sandbox_result}\nReviewer findings:\n{review_text}\nReturn a corrective unified diff only.")
         next_diff = self._diff_only(next_diff_text)

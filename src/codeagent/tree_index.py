@@ -49,14 +49,15 @@ class TreeSitterIndex:
         return source[node.start_byte:node.end_byte].decode("utf-8", "replace")
 
     @staticmethod
-    def _first_identifier(node: Any) -> Any:
+    def _last_identifier(node: Any) -> Any:
         pending = [node]
+        matches = []
         while pending:
-            current = pending.pop(0)
+            current = pending.pop()
             if current.type in NAME_TYPES:
-                return current
-            pending[0:0] = list(current.children)
-        return None
+                matches.append(current)
+            pending.extend(current.children)
+        return matches[-1] if matches else None
 
     def _parse(self, source: bytes, lang: str) -> tuple[list[tuple], list[tuple]]:
         try:
@@ -74,7 +75,7 @@ class TreeSitterIndex:
                 name_node = node.child_by_field_name("name")
                 if name_node is None:
                     declarator = node.child_by_field_name("declarator")
-                    name_node = self._first_identifier(declarator if declarator is not None else node)
+                    name_node = self._last_identifier(declarator if declarator is not None else node)
                 if name_node is not None:
                     name = self._text(name_node, source).strip()
                     if name:

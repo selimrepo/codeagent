@@ -21,7 +21,9 @@ import java.util.concurrent.Executors
 class CodeAgentProjectService(private val project: Project) : ProjectComponent, Disposable {
     private var server: HttpServer? = null
     private var executor: java.util.concurrent.ExecutorService? = null
-    private var gradleExecutor: java.util.concurrent.ExecutorService? = null\n    private val gradleRuns = java.util.concurrent.ConcurrentHashMap<String, GradleRun>()\n    private data class GradleRun(val process: Process, val logFile: java.io.File, @Volatile var exitCode: Int? = null, @Volatile var timedOut: Boolean = false)
+    private var gradleExecutor: java.util.concurrent.ExecutorService? = null
+    private val gradleRuns = java.util.concurrent.ConcurrentHashMap<String, GradleRun>()
+    private data class GradleRun(val process: Process, val logFile: java.io.File, @Volatile var exitCode: Int? = null, @Volatile var timedOut: Boolean = false)
     private val token: String = PropertiesComponent.getInstance(project).let { props ->
         props.getValue("codeagent.bridge.token") ?: UUID.randomUUID().toString().replace("-", "").also { props.setValue("codeagent.bridge.token", it) }
     }
@@ -171,7 +173,9 @@ class CodeAgentProjectService(private val project: Project) : ProjectComponent, 
     }
 
     private fun androidSdk(): String = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
-        ?: throw IllegalStateException("ANDROID_HOME or ANDROID_SDK_ROOT is not configured")\n\n    private fun approved(body: String): Boolean = Regex(""""approved"\\s*:\\s*true""").containsMatchIn(body)
+        ?: throw IllegalStateException("ANDROID_HOME or ANDROID_SDK_ROOT is not configured")
+
+    private fun approved(body: String): Boolean = Regex(""""approved"\s*:\s*true""").containsMatchIn(body)
 
     private fun authorized(ex: HttpExchange): Boolean {
         if (!ex.remoteAddress.address.isLoopbackAddress) { respond(ex, 403, """{"ok":false,"error":"Loopback only"}"""); return false }

@@ -14,7 +14,7 @@ from .orchestrator import MultiAgentOrchestrator
 from .patch_engine import PatchEngine
 from .sandbox import DockerSandbox, SandboxLimits
 from .worktrees import WorktreeManager
-from .semantic_graph import SemanticCallGraph
+from .semantic_graph import SemanticCallGraph\nfrom .tools import Tool, build_registry
 
 ROLE_PROMPTS = {
  "architect": "You are the Architect. Inspect the task and repository context, identify impacted modules, contracts, risks and acceptance criteria. Return a concise actionable implementation plan. Do not write code.",
@@ -63,12 +63,51 @@ class EngineeringPipeline:
             raise FileNotFoundError(run_id)
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def _open_tools(self, worktree: Path) -> None:
+        if self.tools is not None:
+            self.tools.close()
+        self.tools = build_registry(worktree, allow_write=False, allow_shell=False,
+            max_file_bytes=self.settings.max_file_bytes, sandbox_image=self.settings.sandbox_image,
+            sandbox_memory=self.settings.sandbox_memory, sandbox_cpus=self.settings.sandbox_cpus,
+            sandbox_timeout=self.settings.sandbox_timeout)
+        semantic = SemanticCallGraph(worktree)
+        self.tools._closers.append(semantic.close)
+        schema = {"type": "object", "additionalProperties": False,
+                  "properties": {"symbol": {"type": "string", "default": ""},
+                                 "limit": {"type": "integer", "default": 500}}}
+        self.tools.register(Tool("semantic_calls", "Search cross-file type-aware call edges; ambiguous calls are explicitly marked.",
+            schema, lambda symbol="", limit=500: (semantic.index(),
+                json.dumps(semantic.calls(symbol, limit), ensure_ascii=False))[1]))
+
     async def _ask(self, role: str, prompt: str) -> str:
-        response = await self.clients[role].complete([
-            {"role": "system", "content": ROLE_PROMPTS[role]},
+        if self.tools is None:
+            raise RuntimeError("Role tool registry has not been initialized")
+        allowed = {"list_files", "read_file", "search_text", "index_repository",
+                   "search_code", "list_symbols", "recall", "semantic_calls"}
+        specs = [spec for spec in self.tools.specs() if spec["function"]["name"] in allowed]
+        messages = [
+            {"role": "system", "content": ROLE_PROMPTS[role] + "\\nYou have read-only repository tools. Inspect evidence before conclusions. Never write files or claim commands ran."},
             {"role": "user", "content": prompt},
-        ], [])
-        return (response.get("content") or "").strip()
+        ]
+        for _ in range(8):
+            response = await self.clients[role].complete(messages, specs)
+            calls = response.get("tool_calls") or []
+            if not calls:
+                return (response.get("content") or "").strip()
+            messages.append(response)
+            for call in calls:
+                fn = call.get("function", {})
+                name = fn.get("name", "")
+                raw = fn.get("arguments", "{}")
+                if not isinstance(raw, str):
+                    raw = json.dumps(raw)
+                try:
+                    output = self.tools.execute(name, raw)
+                except Exception as exc:
+                    output = f"TOOL_ERROR: {type(exc).__name__}: {exc}"
+                messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                                 "name": name, "content": output[:16000]})
+        return "Role step limit reached. Evidence gathered:\\n" + (messages[-1].get("content") or "")
 
     def _role_task(self, role: str, title: str, dependencies: list[str]) -> dict:
         return self.orchestrator.create(role, title, dependencies=dependencies)

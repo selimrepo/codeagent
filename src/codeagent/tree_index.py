@@ -56,7 +56,7 @@ class TreeSitterIndex:
             current = pending.pop()
             if current.type in NAME_TYPES:
                 matches.append(current)
-            pending.extend(current.children)
+            pending.extend(reversed(current.children))
         return matches[-1] if matches else None
 
     def _parse(self, source: bytes, lang: str) -> tuple[list[tuple], list[tuple]]:

@@ -104,7 +104,7 @@ class SemanticCallGraph:
         self.db.execute("DELETE FROM imports")
         for rel in {s["path"] for s in symbols} | {c["path"] for c in calls}:
             source = sources.setdefault(rel, self._source(rel))
-            language = next((s["language"] for s in symbols if s["path"] == rel), "")
+            language = language_by_path.get(rel, "")
             imported = self._imports(rel, language, source)
             imports_by_file[rel] = imported
             receivers[rel] = self._receiver_types(source)
@@ -116,14 +116,18 @@ class SemanticCallGraph:
             candidates = by_name.get(simple, [])
             qualifier = callee.rsplit(".", 1)[0] if "." in callee else ""
             preferred: list[dict[str, Any]] = []
+            enclosing = [item for item in symbols if item["path"] == rel and item["name"] == caller
+                         and item["start_line"] <= line <= item["end_line"]]
+            caller_scope = min(enclosing, key=lambda item: item["end_line"] - item["start_line"]) if enclosing else None
+            owner = caller_scope["parent"] if caller_scope else ""
             if qualifier in {"this", "self", "Self"}:
-                owner = next((s["parent"] for s in symbols if s["path"] == rel and s["name"] == caller
-                              and s["kind"] not in {"class_declaration", "class_definition"}), "")
                 preferred = [x for x in candidates if x["path"] == rel and x["parent"] == owner]
             elif qualifier:
                 receiver_type = receivers.get(rel, {}).get(qualifier)
                 if receiver_type:
                     preferred = [x for x in candidates if x["parent"] == receiver_type]
+            elif owner:
+                preferred = [x for x in candidates if x["path"] == rel and x["parent"] == owner]
             if not preferred:
                 imports = imports_by_file.get(rel, set())
                 imported_names = {x.rsplit(".", 1)[-1].split("::")[-1] for x in imports}

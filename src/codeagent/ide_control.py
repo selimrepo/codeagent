@@ -57,7 +57,7 @@ class IDEControlClient:
             raise ValueError(f"Unsupported IDE adapter: {ide}")
         endpoint = os.getenv(f"CODEAGENT_{ide.upper()}_URL", DEFAULT_ENDPOINTS[ide]).rstrip("/")
         parsed = urlparse(endpoint)
-        if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "::1"}:
             raise ValueError("IDE adapter URL must use plain HTTP on loopback only")
         token = os.getenv(f"CODEAGENT_{ide.upper()}_TOKEN", "")
         if not token:
@@ -97,7 +97,7 @@ class IDEControlClient:
                 payload = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise IDEControlError(f"{ide} command transport failed: {exc}") from exc
-        if payload.get("id") != envelope["id"]:
+        if not isinstance(payload, dict):\n            raise IDEControlError("IDE adapter returned a non-object response")\n        if payload.get("id") != envelope["id"]:
             raise IDEControlError("IDE adapter response correlation ID mismatch")
         if payload.get("ok") is not True:
             raise IDEControlError(payload.get("error") or "IDE adapter rejected command")

@@ -90,6 +90,8 @@ def serve(workspace: Path | None = None, allow_write: bool = False, allow_shell:
     tools = []
     for spec in registry.specs():
         fn = spec["function"]
+        if fn["name"] in {"write_file", "run_command"}:
+            continue
         tools.append({"name": fn["name"], "description": fn["description"], "inputSchema": fn["parameters"]})
 
     def send(message: dict) -> None:

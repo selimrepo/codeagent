@@ -8,7 +8,7 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Any
-from .tree_index import TreeSitterIndex
+from .tree_index import TreeSitterIndex\nfrom .lsp import LSPResolver
 
 IMPORT_PATTERNS = {
     "python": [r"(?m)^\s*from\s+([\w.]+)\s+import\s+([\w, *]+)", r"(?m)^\s*import\s+([\w.]+)"],
@@ -36,7 +36,7 @@ TYPE_PATTERNS = [
 class SemanticCallGraph:
     def __init__(self, workspace: Path):
         self.workspace = workspace.resolve()
-        self.syntax = TreeSitterIndex(self.workspace)
+        self.syntax = TreeSitterIndex(self.workspace)\n        self.lsp = LSPResolver(self.workspace)
         self.db = sqlite3.connect(self.workspace / ".codeagent" / "semantic.sqlite3")
         self.db.execute("""CREATE TABLE IF NOT EXISTS semantic_edges(
             source_path TEXT, caller TEXT, callee TEXT, line INTEGER, target_path TEXT,
@@ -107,10 +107,24 @@ class SemanticCallGraph:
             imports_by_file[rel] = imported
             receivers[rel] = self._receiver_types(source)
             self.db.executemany("INSERT OR IGNORE INTO imports VALUES(?,?)", [(rel, x) for x in imported])
-        resolved = unresolved = ambiguous = 0
+        resolved = unresolved = ambiguous = lsp_resolved = 0
         for call in calls:
             rel, caller, callee, line = call["path"], call["caller"], call["callee"], call["line"]
             simple = callee.rsplit(".", 1)[-1].strip()
+            lsp_locations = self.lsp.resolve(language_by_path.get(rel, ""), self.workspace / rel, line, callee)
+            if len(lsp_locations) == 1:
+                target = lsp_locations[0]
+                self.db.execute("INSERT OR REPLACE INTO semantic_edges VALUES(?,?,?,?,?,?,?,?)",
+                    (rel, caller, callee, line, target["path"],
+                     f'{Path(target["path"]).stem}:{target["line"]}', "lsp_resolved", 1.0))
+                resolved += 1
+                lsp_resolved += 1
+                continue
+            if len(lsp_locations) > 1:
+                self.db.execute("INSERT OR REPLACE INTO semantic_edges VALUES(?,?,?,?,?,?,?,?)",
+                    (rel, caller, callee, line, None, None, "lsp_ambiguous", 0.0))
+                ambiguous += 1
+                continue
             candidates = by_name.get(simple, [])
             qualifier = callee.rsplit(".", 1)[0] if "." in callee else ""
             preferred: list[dict[str, Any]] = []
@@ -154,7 +168,7 @@ class SemanticCallGraph:
                 unresolved += 1
         self.db.commit()
         return stats | {"symbols": len(symbols), "calls": len(calls), "resolved": resolved,
-                        "ambiguous": ambiguous, "unresolved": unresolved}
+                        "ambiguous": ambiguous, "unresolved": unresolved, "lsp_resolved": lsp_resolved}
 
     def calls(self, symbol: str = "", limit: int = 2000) -> list[dict[str, Any]]:
         sql = "SELECT source_path,caller,callee,line,target_path,target_symbol,resolution,confidence FROM semantic_edges"

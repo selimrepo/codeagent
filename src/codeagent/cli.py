@@ -179,7 +179,11 @@ def engineering(action: str = typer.Argument(..., help="run|resume|status"),
                 if not run_id:
                     raise typer.BadParameter("--id is required for resume")
                 return await pipeline.resume(run_id, approve_patch=approve_patch)
-            raise typer.BadParameter("action must be run or resume")
+            if action == "status":
+                if not run_id:
+                    raise typer.BadParameter("--id is required for status")
+                return pipeline.status(run_id)
+            raise typer.BadParameter("action must be run, resume or status")
         finally:
             await pipeline.close()
     try:

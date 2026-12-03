@@ -95,7 +95,6 @@ def test_engineering_pipeline_waits_for_approval_and_runs_gates(tmp_path, monkey
     import codeagent.engineering as engineering
 
     root = repo(tmp_path)
-    (root / "a.txt").write_text("before\\n", encoding="utf-8")
 
     class FakeClient:
         def __init__(self, base_url, api_key, model, timeout):

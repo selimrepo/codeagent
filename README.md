@@ -113,3 +113,19 @@ codeagent engineering status --workspace D:\\MyProject --id RUN_ID
 ```
 
 The MCP server also exposes `start_engineering_task` and `engineering_status`. Starting through MCP only creates a worktree and stages a patch; applying it still requires the explicit CLI approval step above. Run the MCP server with `--allow-write` to enable task creation, and `--allow-shell` if the eventual test command will run in Docker.
+
+### Compiler-backed semantic resolution
+
+Tree-sitter provides syntax and source locations; it cannot infer full types by itself. For compiler-aware cross-file targets, CodeAgent can optionally delegate definition queries to language servers. Install the language servers separately, then configure their executable argv:
+
+```powershell
+$env:CODEAGENT_LSP_JAVA = "jdtls"
+$env:CODEAGENT_LSP_KOTLIN = "kotlin-language-server"
+$env:CODEAGENT_LSP_CPP = "clangd"
+$env:CODEAGENT_LSP_RUST = "rust-analyzer"
+$env:CODEAGENT_LSP_CSHARP = "omnisharp --languageserver"
+$env:CODEAGENT_LSP_PYTHON = "pyright-langserver --stdio"
+$env:CODEAGENT_LSP_TYPESCRIPT = "typescript-language-server --stdio"
+```
+
+When configured, semantic indexing asks the language server for each call site's definition and records compiler-backed edges with confidence 1.0. If no server is configured, startup fails, or a definition is ambiguous, the graph falls back to conservative import/receiver-type heuristics and keeps unresolved calls explicit. LSP server commands are operator-configured host processes, not Docker-sandboxed commands; install only trusted servers. Calls sharing a source line can still require more precise Tree-sitter column data, so inspect ambiguous results before treating them as proof.

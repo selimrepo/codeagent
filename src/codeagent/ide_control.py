@@ -20,7 +20,7 @@ DEFAULT_ENDPOINTS = {
 COMMANDS = {
     "unity": {
         "unity.status", "unity.hierarchy.list", "unity.selection.get", "unity.inspector.get",
-        "unity.selection.set", "unity.gameobject.create", "unity.gameobject.delete",
+        "unity.selection.set", "unity.inspector.set", "unity.scene.open", "unity.gameobject.create", "unity.gameobject.delete",
         "unity.scene.save", "unity.playmode.set", "unity.tests.run", "unity.build.player",
     },
     "vscode": {

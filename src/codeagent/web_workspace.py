@@ -42,8 +42,8 @@ def _safe_path(root: Path, value: str) -> Path:
         raise ValueError("Invalid path")
     root = root.resolve()
     raw = Path(value)
-    if raw.is_absolute():
-        raise PermissionError("Absolute paths are not accepted")
+    if raw.is_absolute() or ".." in raw.parts:
+        raise PermissionError("Absolute paths and parent traversal are not accepted")
     lexical = root / raw
     try:
         lexical.relative_to(root)

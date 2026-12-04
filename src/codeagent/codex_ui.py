@@ -13,7 +13,7 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import httpx
 
@@ -22,6 +22,7 @@ from .ide_control import IDEControlClient
 from .safety import resolve_workspace_path
 from .tools import build_registry
 from .context import build_context_block
+from .git_changes import commit_staged, diff_for_path, list_changes, stage_path, unstage_path
 
 SYSTEM_PROMPT = """You are CodeAgent, a senior software engineer using one local model.
 Inspect before editing. For every file modification call write_file with the COMPLETE
@@ -81,6 +82,7 @@ class CodexDesktop(tk.Tk):
                   foreground="#9bbcff").pack(side="left")
         self.path_label = ttk.Label(top, text=str(self.workspace), style="Muted.TLabel")
         self.path_label.pack(side="left", padx=18)
+        ttk.Button(top, text="Source control", command=self.open_source_control).pack(side="right", padx=4)
         ttk.Button(top, text="Open project", command=self.choose_workspace).pack(side="right")
         ttk.Button(top, text="Autonomous workspace", command=self.open_autonomous_workspace,
                    style="Accent.TButton").pack(side="right", padx=6)
@@ -559,7 +561,6 @@ class CodexDesktop(tk.Tk):
         prompt = self.prompt.get("1.0", "end").strip()
         if not prompt:
             return
-        self.prompt.delete("1.0", "end")
         try:
             context = build_context_block(
                 self.workspace, self.context_files,
@@ -568,6 +569,7 @@ class CodexDesktop(tk.Tk):
         except (OSError, UnicodeError, ValueError) as exc:
             messagebox.showerror("Context could not be attached", str(exc))
             return
+        self.prompt.delete("1.0", "end")
         message_content = prompt + (f"\n\n{context}" if context else "")
         visible_prompt = prompt
         if self.context_files:
@@ -744,6 +746,156 @@ class CodexDesktop(tk.Tk):
             pass
         self.after(60, self._drain)
 
+
+    def open_source_control(self) -> None:
+        if getattr(self, "_source_control_window", None) and self._source_control_window.winfo_exists():
+            self._source_control_window.lift()
+            return
+        win = tk.Toplevel(self)
+        self._source_control_window = win
+        win.title("CodeAgent · Source control")
+        win.geometry("1050x720")
+        win.minsize(760, 500)
+        win.transient(self)
+        win.configure(bg="#111318")
+        events: queue.Queue = queue.Queue()
+        state = {"busy": False, "selected": ""}
+
+        header = ttk.Frame(win, padding=10)
+        header.pack(fill="x")
+        ttk.Label(header, text="SOURCE CONTROL", foreground="#9bbcff",
+                  font=("Segoe UI", 12, "bold")).pack(side="left")
+        ttk.Label(header, text="Changes are staged and committed only through explicit actions.",
+                  style="Muted.TLabel").pack(side="left", padx=12)
+
+        body = ttk.Panedwindow(win, orient="horizontal")
+        body.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        left = ttk.Frame(body, padding=4)
+        right = ttk.Frame(body, padding=4)
+        body.add(left, weight=1)
+        body.add(right, weight=3)
+        tree = ttk.Treeview(left, columns=("status", "path"), show="headings", selectmode="browse")
+        tree.heading("status", text="State")
+        tree.heading("path", text="Changed file")
+        tree.column("status", width=65, anchor="center")
+        tree.column("path", width=300, anchor="w")
+        tree.pack(fill="both", expand=True)
+        tree.bind("<<TreeviewSelect>>", lambda _event: select_change())
+        diff = tk.Text(right, bg="#111318", fg="#dce3ee", relief="flat",
+                       wrap="none", font=("Consolas", 9), padx=8, pady=8)
+        diff.pack(fill="both", expand=True)
+        diff.tag_configure("add", foreground="#8ee0b2")
+        diff.tag_configure("del", foreground="#ff9292")
+        diff.tag_configure("hunk", foreground="#8bbcff")
+        status_label = ttk.Label(win, text="Ready", style="Muted.TLabel")
+        status_label.pack(anchor="w", padx=12, pady=(0, 5))
+        controls = ttk.Frame(win, padding=10)
+        controls.pack(fill="x")
+        refresh_button = ttk.Button(controls, text="Refresh", command=lambda: refresh())
+        refresh_button.pack(side="left", padx=3)
+        stage_button = ttk.Button(controls, text="Stage selected", command=lambda: mutate("stage"))
+        stage_button.pack(side="left", padx=3)
+        unstage_button = ttk.Button(controls, text="Unstage selected", command=lambda: mutate("unstage"))
+        unstage_button.pack(side="left", padx=3)
+        commit_button = ttk.Button(controls, text="Commit staged…", style="Accent.TButton",
+                                   command=lambda: commit())
+        commit_button.pack(side="right", padx=3)
+
+        def set_diff(value: str) -> None:
+            diff.configure(state="normal")
+            diff.delete("1.0", "end")
+            for line in value.splitlines(keepends=True):
+                tag = "add" if line.startswith("+") and not line.startswith("+++") else (
+                    "del" if line.startswith("-") and not line.startswith("---") else (
+                        "hunk" if line.startswith("@@") else ""))
+                diff.insert("end", line, tag)
+            diff.configure(state="disabled")
+
+        def run_worker(action: str, callback) -> None:
+            if state["busy"]:
+                return
+            state["busy"] = True
+            status_label.configure(text=f"{action}…")
+            for button in (refresh_button, stage_button, unstage_button, commit_button):
+                button.configure(state="disabled")
+            def execute():
+                try:
+                    events.put(("ok", action, callback()))
+                except Exception as exc:
+                    events.put(("error", action, f"{type(exc).__name__}: {exc}"))
+                finally:
+                    events.put(("done", action, None))
+            threading.Thread(target=execute, daemon=True).start()
+
+        def refresh() -> None:
+            run_worker("Refreshing changes", lambda: list_changes(self.workspace))
+
+        def select_change() -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            relative = selection[0]
+            state["selected"] = relative
+            run_worker("Loading diff", lambda: diff_for_path(self.workspace, relative))
+
+        def mutate(action: str) -> None:
+            relative = state["selected"]
+            if not relative:
+                messagebox.showinfo("Select a file", "Choose a changed file first.", parent=win)
+                return
+            operation = stage_path if action == "stage" else unstage_path
+            run_worker(f"{action.title()} file", lambda: (operation(self.workspace, relative), list_changes(self.workspace)))
+
+        def commit() -> None:
+            message = simpledialog.askstring("Commit staged changes", "Commit message:", parent=win)
+            if message is None:
+                return
+            if not message.strip():
+                messagebox.showwarning("Commit message required", "Enter a non-empty commit message.", parent=win)
+                return
+            if not messagebox.askyesno("Confirm commit", "Commit only the currently staged changes?", parent=win):
+                return
+            run_worker("Committing staged changes", lambda: (commit_staged(self.workspace, message), list_changes(self.workspace)))
+
+        def poll() -> None:
+            if not win.winfo_exists():
+                return
+            try:
+                while True:
+                    kind, action, value = events.get_nowait()
+                    if kind == "ok":
+                        if isinstance(value, list):
+                            tree.delete(*tree.get_children())
+                            for item in value:
+                                tree.insert("", "end", iid=item["path"], values=(item["status"], item["path"]))
+                            status_label.configure(text=f"{len(value)} changed file(s)")
+                            if not value:
+                                state["selected"] = ""
+                                set_diff("Working tree clean.")
+                        elif isinstance(value, str):
+                            set_diff(value)
+                            status_label.configure(text=f"Diff · {state['selected']}")
+                        elif isinstance(value, tuple):
+                            status_label.configure(text=f"{action} complete")
+                            if isinstance(value[-1], list):
+                                tree.delete(*tree.get_children())
+                                for item in value[-1]:
+                                    tree.insert("", "end", iid=item["path"], values=(item["status"], item["path"]))
+                    elif kind == "error":
+                        status_label.configure(text=f"{action} failed")
+                        messagebox.showerror("Source control", value, parent=win)
+                    elif kind == "done":
+                        state["busy"] = False
+                        for button in (refresh_button, stage_button, unstage_button, commit_button):
+                            button.configure(state="normal")
+            except queue.Empty:
+                pass
+            win.after(80, poll)
+
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
+        set_diff("Select a changed file to inspect its diff.")
+        poll()
+        refresh()
 
     def _bind_shortcuts(self) -> None:
         self.bind_all("<Control-Shift-P>", lambda _event: self.open_command_palette())

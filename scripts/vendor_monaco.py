@@ -35,7 +35,8 @@ def check_assets() -> bool:
 
 
 def vendor(offline: bool = False) -> None:
-    with tempfile.TemporaryDirectory(prefix="codeagent-monaco-") as temporary:
+    TARGET.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="codeagent-monaco-", dir=TARGET.parent) as temporary:
         temp = Path(temporary)
         npm = shutil.which("npm.cmd") or shutil.which("npm")
         if not npm:

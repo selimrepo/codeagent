@@ -529,7 +529,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
         for section in sections:
             for hunk in section["hunks"]:
                 hunks.append({"index": index, "path": section["path"], "diff": hunk,
-                              "selected": index not in patch.get("rejected_hunks", [])})
+                              "selected": patch.get("selected_hunks") is None or index in patch.get("selected_hunks", [])})
                 index += 1
         return {"run_id": run_id, "patch_id": patch_id, "hunks": hunks}
 

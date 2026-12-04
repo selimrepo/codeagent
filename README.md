@@ -31,7 +31,7 @@ These modes are intentionally distinct. The regular desktop chat does not silent
 ## Install
 
 Windows (Python 3.12+, Node.js/npm for the one-time Monaco asset bootstrap):
-\`\`\`powershell
+```powershell
 git clone https://github.com/selimrepo/codeagent.git
 cd codeagent
 py -3.12 -m venv .venv
@@ -39,10 +39,10 @@ py -3.12 -m venv .venv
 python -m pip install -e ".[dev,desktop]"
 python scripts/vendor_monaco.py
 codeagent-gui --workspace D:\Projects\MyProject
-\`\`\`
+```
 
 Linux (Python 3.12+, Node.js/npm for the one-time asset bootstrap, and WebKitGTK for the native window):
-\`\`\`bash
+```bash
 git clone https://github.com/selimrepo/codeagent.git
 cd codeagent
 python3.12 -m venv .venv
@@ -50,11 +50,11 @@ source .venv/bin/activate
 python -m pip install -e ".[dev,desktop]"
 python scripts/vendor_monaco.py
 codeagent-gui --workspace /path/to/project
-\`\`\`
+```
 
 The desktop launcher opens the Monaco workspace in a native WebView. It does not import Tkinter or launch the legacy UI. Windows requires the WebView2 runtime; Linux requires WebKitGTK. Node.js/npm is used only to fetch and copy the pinned Monaco distribution during the initial source bootstrap; it is not used by CodeAgent at runtime.
 
-Build sandbox: \`codeagent build-sandbox\`.
+Build sandbox: `codeagent build-sandbox`.
 
 ## Local llama.cpp: five independent model profiles
 
@@ -278,24 +278,24 @@ File edits are staged by default in the desktop workflow and require explicit ac
 The native desktop and optional browser workspace use the same Monaco UI. Monaco Editor 0.52.2 is served from the local CodeAgent process; the page, editor loader, editor modules and web workers are not loaded from a CDN.
 
 For a source checkout, vendor the pinned editor once:
-\`\`\`bash
+```bash
 python scripts/vendor_monaco.py
 # If the npm package is already cached, force an offline-only bootstrap:
 python scripts/vendor_monaco.py --offline
 # Verify the local editor distribution without network access:
 python scripts/vendor_monaco.py --check
-\`\`\`
+```
 
 After vendoring, editor runtime needs no internet connection and no Node.js. The official Windows/Linux standalone packages bundle Monaco assets and the Python application. A fully disconnected machine can run those packages without npm or an asset download. The local llama.cpp endpoint must of course be running for model inference; it can also be completely local.
 
 To run the optional browser interface instead of the native desktop:
-\`\`\`powershell
+```powershell
 pip install -e ".[web]"
 $env:CODEAGENT_BASE_URL = "http://127.0.0.1:8080/v1"
 $env:CODEAGENT_MODEL = "your-llama-server-model"
 codeagent-web --workspace D:\Projects\MyProject
-\`\`\`
-Open \`http://127.0.0.1:8765\`. Conversations are stored in \`.codeagent/web/workspace.sqlite3\`. The browser workspace exposes project-scoped chats, single-model/five-agent modes, tool events, Docker terminal, patch review, IDE debugger controls and llama.cpp/NVIDIA telemetry.
+```
+Open `http://127.0.0.1:8765`. Conversations are stored in `.codeagent/web/workspace.sqlite3`. The browser workspace exposes project-scoped chats, single-model/five-agent modes, tool events, Docker terminal, patch review, IDE debugger controls and llama.cpp/NVIDIA telemetry.
 
 ### Web security and operational controls
 

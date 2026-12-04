@@ -572,7 +572,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             raise HTTPException(400, "Selected patch is empty")
         patch["diff"] = selected_diff
         patch["sha256"] = _hash(selected_diff.encode())
-        patch["selected_hunks"] = sorted(accepted)
+        patch["selected_hunks"] = list(range(sum(len(section["hunks"]) for section in _patch_sections(selected_diff))))
         patch["status"] = "pending"
         temp_patch = patch_file.with_suffix(".tmp")
         temp_patch.write_text(json.dumps(patch, indent=2, ensure_ascii=False), encoding="utf-8")

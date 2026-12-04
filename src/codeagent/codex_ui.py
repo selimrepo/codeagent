@@ -1,6 +1,7 @@
 """Codex-like single-model workspace with streaming, staged edits and IDE launchers."""
 from __future__ import annotations
 
+import asyncio
 import difflib
 import hashlib
 import json
@@ -17,6 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 import httpx
 
 from .config import Settings
+from .ide_control import IDEControlClient
 from .safety import resolve_workspace_path
 from .tools import build_registry
 
@@ -86,6 +88,23 @@ class CodexDesktop(tk.Tk):
         self.task_entry.pack(side="left", fill="x", expand=True)
         self.task_entry.insert(0, "pytest -q")
         ttk.Button(idebar, text="Run", command=self.run_task).pack(side="left", padx=6)
+
+        ide_actions = ttk.Frame(self, padding=(10, 0, 10, 8))
+        ide_actions.pack(fill="x")
+        ttk.Label(ide_actions, text="IDE BRIDGE", style="Muted.TLabel").pack(side="left", padx=(0, 8))
+        self.ide_name = tk.StringVar(value="vscode")
+        ttk.Combobox(ide_actions, textvariable=self.ide_name, values=("vscode", "jetbrains", "unity"),
+                     state="readonly", width=12).pack(side="left", padx=3)
+        self.ide_command = ttk.Entry(ide_actions, width=34)
+        self.ide_command.pack(side="left", padx=3)
+        self.ide_command.insert(0, "vscode.tasks.list")
+        self.ide_arguments = ttk.Entry(ide_actions)
+        self.ide_arguments.pack(side="left", fill="x", expand=True, padx=3)
+        self.ide_arguments.insert(0, "{}")
+        self.allow_ide_mutations = tk.BooleanVar(value=False)
+        ttk.Checkbutton(ide_actions, text="Allow IDE mutations", variable=self.allow_ide_mutations).pack(side="left", padx=5)
+        ttk.Button(ide_actions, text="Execute in IDE", command=self.run_ide_command).pack(side="left", padx=3)
+        ttk.Button(ide_actions, text="IDE health", command=self.check_ide_health).pack(side="left", padx=3)
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, padx=10, pady=(0, 8))
@@ -275,6 +294,61 @@ class CodexDesktop(tk.Tk):
                 registry.close()
             self.events.put(("finished", None))
 
+    def run_ide_command(self) -> None:
+        ide = self.ide_name.get().strip()
+        command = self.ide_command.get().strip()
+        try:
+            arguments = json.loads(self.ide_arguments.get().strip() or "{}")
+            if not isinstance(arguments, dict):
+                raise ValueError("IDE arguments must be a JSON object")
+        except (json.JSONDecodeError, ValueError) as exc:
+            messagebox.showerror("Invalid IDE arguments", str(exc))
+            return
+        if not command or self.busy:
+            return
+        read_only = {
+            "vscode.status", "vscode.workspace.info", "vscode.diagnostics", "vscode.tasks.list",
+            "vscode.debug.status", "vscode.editor.active", "unity.status", "unity.hierarchy.list",
+            "unity.selection.get", "unity.inspector.get", "jetbrains.status",
+            "jetbrains.run-configurations.list", "jetbrains.android.sdk", "android.adb.devices",
+            "android.emulator.list", "android.gradle.status", "jetbrains.debugger.status",
+        }
+        if command not in read_only and not self.allow_ide_mutations.get():
+            messagebox.showwarning("IDE permission required", "Enable Allow IDE mutations only after reviewing this operation.")
+            return
+        self.busy = True
+        self.send_button.configure(state="disabled")
+        self.status.configure(text=f"EXECUTING {ide.upper()} COMMAND")
+        threading.Thread(target=self._ide_worker, args=(ide, command, arguments,
+                         self.allow_ide_mutations.get()), daemon=True).start()
+
+    def check_ide_health(self) -> None:
+        ide = self.ide_name.get().strip()
+        if self.busy:
+            return
+        self.busy = True
+        self.send_button.configure(state="disabled")
+        threading.Thread(target=self._ide_health_worker, args=(ide,), daemon=True).start()
+
+    def _ide_worker(self, ide: str, command: str, arguments: dict, allow_mutations: bool) -> None:
+        try:
+            result = asyncio.run(IDEControlClient().execute(ide, command, arguments,
+                                                           allow_mutations=allow_mutations))
+            self.events.put(("task", f"IDE {ide} · {command}\n{json.dumps(result, ensure_ascii=False, indent=2)}"))
+        except Exception as exc:
+            self.events.put(("error", f"IDE command failed: {type(exc).__name__}: {exc}"))
+        finally:
+            self.events.put(("finished", None))
+
+    def _ide_health_worker(self, ide: str) -> None:
+        try:
+            result = asyncio.run(IDEControlClient().health(ide))
+            self.events.put(("task", f"IDE {ide} health\n{json.dumps(result, ensure_ascii=False, indent=2)}"))
+        except Exception as exc:
+            self.events.put(("error", f"IDE health failed: {type(exc).__name__}: {exc}"))
+        finally:
+            self.events.put(("finished", None))
+
     def _proposal(self, relpath: str, content: str) -> str:
         target = resolve_workspace_path(self.workspace, relpath)
         if target.exists() and not target.is_file():
@@ -383,6 +457,7 @@ class CodexDesktop(tk.Tk):
         self.busy = True
         self.send_button.configure(state="disabled")
         self.status.configure(text="STREAMING · LLAMA.CPP")
+        self._append("CodeAgent", " ", "assistant")
         allow_write, allow_shell = self.allow_write.get(), self.allow_shell.get()
         threading.Thread(target=self._run_turn, args=(allow_write, allow_shell), daemon=True).start()
 

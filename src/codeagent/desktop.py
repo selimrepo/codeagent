@@ -11,7 +11,6 @@ import socket
 import threading
 import time
 from pathlib import Path
-from typing import Any
 
 
 def main() -> None:
@@ -33,6 +32,9 @@ def main() -> None:
 
     from .web_workspace import create_app
 
+    monaco_loader = Path(__file__).parent / "web" / "vendor" / "monaco" / "vs" / "loader.js"
+    if not monaco_loader.is_file():
+        raise SystemExit("Local Monaco assets are missing. Run `python scripts/vendor_monaco.py` once before launching the desktop.")
     app = create_app(workspace)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -56,9 +58,8 @@ def main() -> None:
     if not server.started:
         server.should_exit = True
         server_thread.join(timeout=5)
+        listener.close()
         raise RuntimeError("CodeAgent local workspace server did not start")
-
-    window: Any = None
 
     def request_shutdown() -> None:
         server.should_exit = True

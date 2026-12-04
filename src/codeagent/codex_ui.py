@@ -1,11 +1,13 @@
-"""Codex-style single-model desktop workspace for CodeAgent.
-
-Uses one OpenAI-compatible llama.cpp endpoint and one conversation. No role
-profiles, role fan-out, or independent reviewer model are created here.
-"""
+"""Codex-like single-model workspace with streaming, staged edits and IDE launchers."""
 from __future__ import annotations
 
+import difflib
+import hashlib
+import json
+import os
 import queue
+import shlex
+import shutil
 import subprocess
 import threading
 import tkinter as tk
@@ -15,34 +17,37 @@ from tkinter import filedialog, messagebox, ttk
 import httpx
 
 from .config import Settings
+from .safety import resolve_workspace_path
 from .tools import build_registry
 
-SYSTEM_PROMPT = """You are CodeAgent, a senior software engineering assistant working inside the user's
-selected repository. You are powered by one model; do not claim to be multiple agents.
-Inspect before editing. Use tools to inspect files, search code, make focused changes,
-and run tests when permitted. Explain plans briefly, preserve project conventions,
-and never claim a command or test ran unless its tool returned evidence. Never access
-secrets, leave the workspace, or run destructive commands. Ask the user before
-expanding scope. The user explicitly enables file edits and shell/test execution in
-the desktop controls; tool availability reflects those permissions."""
+SYSTEM_PROMPT = """You are CodeAgent, a senior software engineer using one local model.
+Inspect before editing. For every file modification call write_file with the COMPLETE
+new file content. The desktop intercepts write_file and stages a reviewable proposal;
+it does not modify disk until the user accepts it. Use focused changes, preserve project
+conventions, and explain trade-offs. Never claim tests ran without tool evidence.
+Never access secrets, leave the workspace, or run destructive commands. Shell execution
+is available only when explicitly enabled by the user. You are one model, not multiple agents."""
 
 
 class CodexDesktop(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("CodeAgent")
-        self.geometry("1440x920")
-        self.minsize(1050, 700)
+        self.geometry("1560x960")
+        self.minsize(1100, 720)
         self.configure(bg="#111318")
         self.settings = Settings()
         self.workspace = self.settings.workspace.expanduser().resolve()
         self.events: queue.Queue = queue.Queue()
         self.busy = False
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.proposals: dict[str, dict] = {}
+        self.selected_proposal: str | None = None
         self._style()
         self._layout()
         self.refresh_files()
-        self.after(100, self._drain)
+        self.refresh_diff()
+        self.after(60, self._drain)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
     def _style(self) -> None:
@@ -52,98 +57,126 @@ class CodexDesktop(tk.Tk):
         s.configure("TFrame", background="#191b20")
         s.configure("TLabel", background="#191b20", foreground="#e8e9ed")
         s.configure("Muted.TLabel", background="#191b20", foreground="#969ba7")
-        s.configure("TButton", background="#292d36", foreground="#e8e9ed", borderwidth=0, padding=8)
+        s.configure("TButton", background="#292d36", foreground="#e8e9ed", borderwidth=0, padding=7)
         s.map("TButton", background=[("active", "#383e4a")])
-        s.configure("Accent.TButton", background="#2563eb", foreground="#ffffff", padding=9)
+        s.configure("Accent.TButton", background="#2563eb", foreground="#ffffff", padding=8)
         s.map("Accent.TButton", background=[("active", "#1d4ed8")])
-        s.configure("TCheckbutton", background="#191b20", foreground="#c9cbd2")
         s.configure("Treeview", background="#17191e", fieldbackground="#17191e",
-                    foreground="#d7d9df", borderwidth=0, rowheight=25)
+                    foreground="#d7d9df", borderwidth=0, rowheight=24)
         s.configure("Treeview.Heading", background="#20232a", foreground="#aeb4c0")
 
     def _layout(self) -> None:
-        top = ttk.Frame(self, padding=(16, 10))
+        top = ttk.Frame(self, padding=(14, 9))
         top.pack(fill="x")
-        ttk.Label(top, text="◈  CODEAGENT", font=("Segoe UI", 16, "bold"),
+        ttk.Label(top, text="◈ CODEAGENT", font=("Segoe UI", 15, "bold"),
                   foreground="#9bbcff").pack(side="left")
         self.path_label = ttk.Label(top, text=str(self.workspace), style="Muted.TLabel")
-        self.path_label.pack(side="left", padx=22)
+        self.path_label.pack(side="left", padx=18)
         ttk.Button(top, text="Open project", command=self.choose_workspace).pack(side="right")
-        ttk.Button(top, text="New chat", command=self.new_chat).pack(side="right", padx=8)
+        ttk.Button(top, text="New chat", command=self.new_chat).pack(side="right", padx=6)
+
+        idebar = ttk.Frame(self, padding=(10, 0, 10, 8))
+        idebar.pack(fill="x")
+        ttk.Label(idebar, text="OPEN IN IDE", style="Muted.TLabel").pack(side="left", padx=(0, 10))
+        for label, command in (("VS Code", "code"), ("IntelliJ IDEA", "idea"),
+                               ("Android Studio", "studio"), ("Unity", "unity")):
+            ttk.Button(idebar, text=label, command=lambda c=command: self.open_ide(c)).pack(side="left", padx=3)
+        ttk.Label(idebar, text="Run task in Docker sandbox:", style="Muted.TLabel").pack(side="left", padx=(18, 6))
+        self.task_entry = ttk.Entry(idebar)
+        self.task_entry.pack(side="left", fill="x", expand=True)
+        self.task_entry.insert(0, "pytest -q")
+        ttk.Button(idebar, text="Run", command=self.run_task).pack(side="left", padx=6)
 
         body = ttk.Frame(self)
-        body.pack(fill="both", expand=True, padx=12, pady=(0, 10))
-        left = ttk.Frame(body, width=270)
-        left.pack(side="left", fill="y", padx=(0, 10))
+        body.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        left = ttk.Frame(body, width=245)
+        left.pack(side="left", fill="y", padx=(0, 8))
         left.pack_propagate(False)
-        ttk.Label(left, text="EXPLORER", font=("Segoe UI", 9, "bold"),
-                  foreground="#969ba7").pack(anchor="w", padx=8, pady=(8, 10))
+        ttk.Label(left, text="EXPLORER", style="Muted.TLabel").pack(anchor="w", padx=7, pady=6)
         self.files = ttk.Treeview(left, show="tree", selectmode="browse")
         self.files.pack(fill="both", expand=True)
         self.files.bind("<<TreeviewOpen>>", self._expand_tree)
         self.files.bind("<Double-1>", self.open_selected)
-        ttk.Button(left, text="↻  Refresh files", command=self.refresh_files).pack(fill="x", pady=8)
+        ttk.Button(left, text="Refresh files", command=self.refresh_files).pack(fill="x", pady=6)
 
         center = ttk.Frame(body)
         center.pack(side="left", fill="both", expand=True)
         self.chat = tk.Text(center, bg="#111318", fg="#e5e7eb", insertbackground="white",
-                            relief="flat", wrap="word", padx=24, pady=18, font=("Segoe UI", 11),
-                            spacing1=4, spacing3=10, state="disabled")
+                            relief="flat", wrap="word", padx=20, pady=16, font=("Segoe UI", 10),
+                            spacing1=3, spacing3=8, state="disabled")
         self.chat.pack(fill="both", expand=True)
-        self.chat.tag_configure("user", foreground="#a8c7ff", font=("Segoe UI", 11, "bold"))
-        self.chat.tag_configure("assistant", foreground="#8ee0b2", font=("Segoe UI", 10, "bold"))
-        self.chat.tag_configure("body", foreground="#e5e7eb")
-        self.chat.tag_configure("tool", foreground="#e5b86b", font=("Consolas", 9))
-        self.chat.tag_configure("error", foreground="#ff8b8b")
-        composer = ttk.Frame(center, padding=(8, 8))
+        for tag, color in (("user", "#a8c7ff"), ("assistant", "#8ee0b2"),
+                           ("body", "#e5e7eb"), ("tool", "#e5b86b"),
+                           ("error", "#ff8b8b"), ("stream", "#c8d2e4")):
+            self.chat.tag_configure(tag, foreground=color)
+        composer = ttk.Frame(center, padding=(6, 7))
         composer.pack(fill="x")
         permissions = ttk.Frame(composer)
-        permissions.pack(fill="x", pady=(0, 7))
-        self.allow_write = tk.BooleanVar(value=False)
+        permissions.pack(fill="x", pady=(0, 6))
+        self.allow_write = tk.BooleanVar(value=True)
         self.allow_shell = tk.BooleanVar(value=False)
-        ttk.Checkbutton(permissions, text="Allow file edits", variable=self.allow_write).pack(side="left")
-        ttk.Checkbutton(permissions, text="Allow shell / tests (Docker)", variable=self.allow_shell).pack(side="left", padx=16)
-        self.send_button = ttk.Button(permissions, text="Send  ↑", style="Accent.TButton", command=self.send)
+        ttk.Checkbutton(permissions, text="Stage file edits for review", variable=self.allow_write).pack(side="left")
+        ttk.Checkbutton(permissions, text="Allow Docker task execution", variable=self.allow_shell).pack(side="left", padx=12)
+        self.send_button = ttk.Button(permissions, text="Send ↑", style="Accent.TButton", command=self.send)
         self.send_button.pack(side="right")
         self.prompt = tk.Text(composer, height=4, bg="#22252c", fg="#f2f3f5",
                               insertbackground="white", relief="flat", wrap="word",
-                              padx=12, pady=10, font=("Segoe UI", 11))
+                              padx=11, pady=9, font=("Segoe UI", 10))
         self.prompt.pack(fill="x")
         self.prompt.bind("<Control-Return>", lambda _e: self.send())
 
-        right = ttk.Frame(body, width=300)
-        right.pack(side="right", fill="y", padx=(10, 0))
+        right = ttk.Frame(body, width=360)
+        right.pack(side="right", fill="y", padx=(8, 0))
         right.pack_propagate(False)
-        ttk.Label(right, text="CHANGES", font=("Segoe UI", 9, "bold"),
-                  foreground="#969ba7").pack(anchor="w", padx=8, pady=(8, 10))
-        self.diff = tk.Text(right, bg="#15171c", fg="#c9cbd2", relief="flat",
-                            wrap="none", font=("Consolas", 9), padx=8, pady=8)
+        ttk.Label(right, text="PENDING FILE CHANGES", style="Muted.TLabel").pack(anchor="w", padx=6, pady=6)
+        self.change_list = tk.Listbox(right, bg="#17191e", fg="#e5e7eb",
+                                      selectbackground="#334b70", relief="flat", height=7)
+        self.change_list.pack(fill="x")
+        self.change_list.bind("<<ListboxSelect>>", self.select_proposal)
+        actions = ttk.Frame(right)
+        actions.pack(fill="x", pady=6)
+        ttk.Button(actions, text="Accept file", style="Accent.TButton",
+                   command=self.accept_proposal).pack(side="left", expand=True, fill="x", padx=(0, 3))
+        ttk.Button(actions, text="Reject file", command=self.reject_proposal).pack(side="left", expand=True, fill="x", padx=(3, 0))
+        ttk.Button(right, text="Accept all", command=self.accept_all).pack(fill="x", pady=(0, 3))
+        ttk.Button(right, text="Reject all", command=self.reject_all).pack(fill="x", pady=(0, 7))
+        ttk.Label(right, text="FILE DIFF PREVIEW", style="Muted.TLabel").pack(anchor="w", padx=6, pady=4)
+        self.diff = tk.Text(right, bg="#111318", fg="#d5d9e2", relief="flat",
+                            wrap="none", font=("Consolas", 8), padx=7, pady=7)
         self.diff.pack(fill="both", expand=True)
-        ttk.Button(right, text="Refresh Git diff", command=self.refresh_diff).pack(fill="x", pady=8)
+        self.diff.tag_configure("add", foreground="#8ee0b2")
+        self.diff.tag_configure("del", foreground="#ff9292")
+        self.diff.tag_configure("hunk", foreground="#8bbcff")
 
-        footer = ttk.Frame(self, padding=(14, 5))
+        footer = ttk.Frame(self, padding=(12, 4))
         footer.pack(fill="x")
-        self.status = ttk.Label(footer, text="●  SINGLE MODEL · LLAMA.CPP", style="Muted.TLabel")
+        self.status = ttk.Label(footer, text="● READY · ONE LLAMA.CPP MODEL", style="Muted.TLabel")
         self.status.pack(side="left")
-        self.model_label = ttk.Label(footer, text=f"{self.settings.model}  ·  {self.settings.base_url}",
+        self.model_label = ttk.Label(footer, text=f"{self.settings.model} · {self.settings.base_url}",
                                      style="Muted.TLabel")
         self.model_label.pack(side="right")
 
     def _append(self, label: str, content: str, tag: str) -> None:
         self.chat.configure(state="normal")
         self.chat.insert("end", label + "\n", tag)
-        self.chat.insert("end", content.rstrip() + "\n\n", "body" if tag != "error" else "error")
+        self.chat.insert("end", content.rstrip() + "\n\n", "body" if tag not in {"error"} else "error")
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+    def _stream_token(self, token: str) -> None:
+        self.chat.configure(state="normal")
+        self.chat.insert("end", token, "stream")
         self.chat.configure(state="disabled")
         self.chat.see("end")
 
     def new_chat(self) -> None:
         if self.busy:
             return
-        self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.messages = [{"role": "system", "content": SYSTEM_PROMPT + f"\nWorkspace: {self.workspace}"}]
         self.chat.configure(state="normal")
         self.chat.delete("1.0", "end")
         self.chat.configure(state="disabled")
-        self._append("CodeAgent", "New conversation. One local model is connected.", "assistant")
+        self._append("CodeAgent", "New conversation · one local model.", "assistant")
 
     def choose_workspace(self) -> None:
         selected = filedialog.askdirectory(initialdir=str(self.workspace))
@@ -151,22 +184,21 @@ class CodexDesktop(tk.Tk):
             self.workspace = Path(selected).resolve()
             self.settings.workspace = self.workspace
             self.path_label.configure(text=str(self.workspace))
-            self.messages = [{"role": "system", "content": SYSTEM_PROMPT + f"\nWorkspace: {self.workspace}"}]
+            self.new_chat()
             self.refresh_files()
             self.refresh_diff()
 
     def refresh_files(self) -> None:
         self.files.delete(*self.files.get_children())
-        root_id = self.files.insert("", "end", text=self.workspace.name or str(self.workspace),
-                                    values=[str(self.workspace)], open=True)
-        self._populate(root_id, self.workspace, depth=0)
+        root = self.files.insert("", "end", text=self.workspace.name or str(self.workspace),
+                                 values=[str(self.workspace)], open=True)
+        self._populate(root, self.workspace, 0)
 
     def _populate(self, parent: str, folder: Path, depth: int) -> None:
         if depth > 2:
             return
         try:
-            children = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))
-            for item in children:
+            for item in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold())):
                 if item.name in {".git", ".venv", "venv", "node_modules", "__pycache__", ".codeagent", "dist", "build"}:
                     continue
                 node = self.files.insert(parent, "end", text=item.name, values=[str(item)])
@@ -177,21 +209,19 @@ class CodexDesktop(tk.Tk):
 
     def _expand_tree(self, _event) -> None:
         node = self.files.focus()
-        values = self.files.item(node, "values")
-        if not values or values[0] == "__placeholder__":
+        vals = self.files.item(node, "values")
+        if not vals or vals[0] == "__placeholder__":
             return
-        path = Path(values[0])
-        if not path.is_dir():
-            return
-        self.files.delete(*self.files.get_children(node))
-        self._populate(node, path, depth=len(path.relative_to(self.workspace).parts) + 1)
+        folder = Path(vals[0])
+        if folder.is_dir():
+            self.files.delete(*self.files.get_children(node))
+            self._populate(node, folder, len(folder.relative_to(self.workspace).parts) + 1)
 
     def open_selected(self, _event=None) -> None:
-        node = self.files.focus()
-        values = self.files.item(node, "values")
-        if not values or values[0] == "__placeholder__":
+        vals = self.files.item(self.files.focus(), "values")
+        if not vals or vals[0] == "__placeholder__":
             return
-        path = Path(values[0])
+        path = Path(vals[0])
         if path.is_file():
             try:
                 content = path.read_text(encoding="utf-8")
@@ -201,23 +231,144 @@ class CodexDesktop(tk.Tk):
             win = tk.Toplevel(self)
             win.title(str(path.relative_to(self.workspace)))
             win.geometry("900x650")
-            view = tk.Text(win, bg="#111318", fg="#e5e7eb", insertbackground="white",
-                           wrap="none", font=("Consolas", 10))
+            view = tk.Text(win, bg="#111318", fg="#e5e7eb", wrap="none", font=("Consolas", 10))
             view.pack(fill="both", expand=True)
             view.insert("1.0", content)
             view.configure(state="disabled")
 
+    def open_ide(self, command: str) -> None:
+        executable = shutil.which(command)
+        if not executable:
+            messagebox.showwarning("IDE not found", f"'{command}' was not found on PATH. Add its launcher to PATH, then retry.")
+            return
+        try:
+            subprocess.Popen([executable, str(self.workspace)], cwd=self.workspace)
+            self.status.configure(text=f"OPENED IN {command.upper()}")
+        except OSError as exc:
+            messagebox.showerror("IDE launch failed", str(exc))
+
+    def run_task(self) -> None:
+        command = self.task_entry.get().strip()
+        if not command or self.busy:
+            return
+        if not self.allow_shell.get():
+            messagebox.showwarning("Permission required", "Enable Docker task execution before running a task.")
+            return
+        self.busy = True
+        self.send_button.configure(state="disabled")
+        self.status.configure(text="RUNNING DOCKER TASK")
+        threading.Thread(target=self._task_worker, args=(command,), daemon=True).start()
+
+    def _task_worker(self, command: str) -> None:
+        registry = None
+        try:
+            registry = build_registry(self.workspace, allow_write=False, allow_shell=True,
+                max_file_bytes=self.settings.max_file_bytes, sandbox_image=self.settings.sandbox_image,
+                sandbox_memory=self.settings.sandbox_memory, sandbox_cpus=self.settings.sandbox_cpus,
+                sandbox_timeout=self.settings.sandbox_timeout)
+            result = registry.execute("run_command", json.dumps({"command": command}))
+            self.events.put(("task", f"$ {command}\n{result}"))
+        except Exception as exc:
+            self.events.put(("error", f"Task failed: {type(exc).__name__}: {exc}"))
+        finally:
+            if registry:
+                registry.close()
+            self.events.put(("finished", None))
+
+    def _proposal(self, relpath: str, content: str) -> str:
+        target = resolve_workspace_path(self.workspace, relpath)
+        if target.exists() and not target.is_file():
+            raise ValueError("Cannot replace a directory")
+        if len(content.encode("utf-8")) > self.settings.max_file_bytes:
+            raise ValueError("Proposed file exceeds configured size limit")
+        original = target.read_text(encoding="utf-8") if target.exists() else ""
+        digest = hashlib.sha256(original.encode("utf-8")).hexdigest() if target.exists() else None
+        self.proposals[relpath] = {"content": content, "original": original, "digest": digest,
+                                   "exists": target.exists()}
+        self.events.put(("proposal", relpath))
+        return f"Staged {relpath} for review. No disk changes made; user must accept this file."
+
+    def select_proposal(self, _event=None) -> None:
+        selection = self.change_list.curselection()
+        if not selection:
+            return
+        relpath = self.change_list.get(selection[0]).split("  ·  ")[0]
+        self.selected_proposal = relpath
+        proposal = self.proposals.get(relpath)
+        if proposal:
+            self._render_diff(relpath, proposal)
+
+    def _render_diff(self, relpath: str, proposal: dict) -> None:
+        old = proposal["original"].splitlines(keepends=True)
+        new = proposal["content"].splitlines(keepends=True)
+        lines = list(difflib.unified_diff(old, new, fromfile=f"a/{relpath}", tofile=f"b/{relpath}"))
+        self.diff.configure(state="normal")
+        self.diff.delete("1.0", "end")
+        for line in lines or ["(No textual difference)\n"]:
+            tag = "add" if line.startswith("+") and not line.startswith("+++") else (
+                "del" if line.startswith("-") and not line.startswith("---") else (
+                    "hunk" if line.startswith("@@") else "body"))
+            self.diff.insert("end", line, tag)
+        self.diff.configure(state="disabled")
+
+    def _refresh_proposal_list(self) -> None:
+        self.change_list.delete(0, "end")
+        for relpath in sorted(self.proposals):
+            status = "new" if not self.proposals[relpath]["exists"] else "modified"
+            self.change_list.insert("end", f"{relpath}  ·  {status}")
+        self.selected_proposal = None
+        self.diff.configure(state="normal")
+        self.diff.delete("1.0", "end")
+        self.diff.configure(state="disabled")
+
+    def accept_proposal(self) -> None:
+        relpath = self.selected_proposal
+        proposal = self.proposals.get(relpath or "")
+        if not proposal:
+            return
+        try:
+            target = resolve_workspace_path(self.workspace, relpath)
+            current_exists = target.exists()
+            current = target.read_text(encoding="utf-8") if current_exists else ""
+            current_digest = hashlib.sha256(current.encode("utf-8")).hexdigest() if current_exists else None
+            if current_digest != proposal["digest"]:
+                raise RuntimeError("File changed since proposal was generated. Reject or regenerate to avoid overwriting external edits.")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_name(target.name + ".codeagent.tmp")
+            temp.write_text(proposal["content"], encoding="utf-8")
+            os.replace(temp, target)
+            del self.proposals[relpath]
+            self._refresh_proposal_list()
+            self.refresh_files()
+            self._append("Change accepted", relpath, "assistant")
+        except Exception as exc:
+            messagebox.showerror("Cannot accept change", str(exc))
+
+    def reject_proposal(self) -> None:
+        if self.selected_proposal and self.selected_proposal in self.proposals:
+            del self.proposals[self.selected_proposal]
+            self._refresh_proposal_list()
+
+    def accept_all(self) -> None:
+        for relpath in list(self.proposals):
+            self.selected_proposal = relpath
+            self.accept_proposal()
+            if relpath in self.proposals:
+                break
+
+    def reject_all(self) -> None:
+        self.proposals.clear()
+        self._refresh_proposal_list()
+
     def refresh_diff(self) -> None:
         def worker():
             try:
-                result = subprocess.run(["git", "diff", "--", "."], cwd=self.workspace,
-                    capture_output=True, text=True, timeout=10, check=False)
-                staged = subprocess.run(["git", "diff", "--cached", "--", "."], cwd=self.workspace,
-                    capture_output=True, text=True, timeout=10, check=False)
-                output = (result.stdout + "\n" + staged.stdout).strip() or "No tracked changes."
+                result = subprocess.run(["git", "status", "--short"], cwd=self.workspace,
+                                        capture_output=True, text=True, timeout=10, check=False)
+                output = result.stdout.strip() or "No working tree changes."
             except (OSError, subprocess.SubprocessError) as exc:
-                output = f"Git diff unavailable: {exc}"
-            self.events.put(("diff", output))
+                output = f"Git status unavailable: {exc}"
+            self.events.put(("gitstatus", output))
         threading.Thread(target=worker, daemon=True).start()
 
     def send(self) -> None:
@@ -231,10 +382,50 @@ class CodexDesktop(tk.Tk):
         self.messages.append({"role": "user", "content": prompt})
         self.busy = True
         self.send_button.configure(state="disabled")
-        self.status.configure(text="◌  MODEL GENERATING")
-        allow_write = self.allow_write.get()
-        allow_shell = self.allow_shell.get()
+        self.status.configure(text="STREAMING · LLAMA.CPP")
+        allow_write, allow_shell = self.allow_write.get(), self.allow_shell.get()
         threading.Thread(target=self._run_turn, args=(allow_write, allow_shell), daemon=True).start()
+
+    def _stream_request(self, settings: Settings, payload: dict):
+        headers = {"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else {}
+        url = settings.base_url.rstrip("/") + "/chat/completions"
+        payload["stream"] = True
+        content_parts: list[str] = []
+        tool_calls: dict[int, dict] = {}
+        with httpx.stream("POST", url, json=payload, headers=headers,
+                          timeout=settings.request_timeout) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                token = delta.get("content")
+                if isinstance(token, str) and token:
+                    content_parts.append(token)
+                    self.events.put(("token", token))
+                for item in delta.get("tool_calls") or []:
+                    index = item.get("index", 0)
+                    call = tool_calls.setdefault(index, {"id": "", "type": "function",
+                        "function": {"name": "", "arguments": ""}})
+                    if item.get("id"):
+                        call["id"] = item["id"]
+                    fn = item.get("function") or {}
+                    call["function"]["name"] += fn.get("name", "")
+                    call["function"]["arguments"] += fn.get("arguments", "")
+        message = {"role": "assistant", "content": "".join(content_parts)}
+        if tool_calls:
+            message["tool_calls"] = [tool_calls[i] for i in sorted(tool_calls)]
+        return message
 
     def _run_turn(self, allow_write: bool, allow_shell: bool) -> None:
         registry = None
@@ -243,45 +434,51 @@ class CodexDesktop(tk.Tk):
                 base_url=self.settings.base_url, api_key=self.settings.api_key,
                 model=self.settings.model, request_timeout=self.settings.request_timeout,
                 max_tokens=self.settings.max_tokens, temperature=self.settings.temperature,
-                top_p=self.settings.top_p, workspace=self.workspace,
-                allow_write=allow_write, allow_shell=allow_shell,
-                max_file_bytes=self.settings.max_file_bytes,
+                top_p=self.settings.top_p, workspace=self.workspace, allow_write=allow_write,
+                allow_shell=allow_shell, max_file_bytes=self.settings.max_file_bytes,
                 sandbox_image=self.settings.sandbox_image, sandbox_memory=self.settings.sandbox_memory,
-                sandbox_cpus=self.settings.sandbox_cpus, sandbox_timeout=self.settings.sandbox_timeout,
-            )
-            registry = build_registry(self.workspace, allow_write=settings.allow_write,
-                allow_shell=settings.allow_shell, max_file_bytes=settings.max_file_bytes,
-                sandbox_image=settings.sandbox_image, sandbox_memory=settings.sandbox_memory,
-                sandbox_cpus=settings.sandbox_cpus, sandbox_timeout=settings.sandbox_timeout)
-            headers = {"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else {}
-            url = settings.base_url.rstrip("/") + "/chat/completions"
+                sandbox_cpus=self.settings.sandbox_cpus, sandbox_timeout=self.settings.sandbox_timeout)
+            registry = build_registry(self.workspace, allow_write=False, allow_shell=allow_shell,
+                max_file_bytes=settings.max_file_bytes, sandbox_image=settings.sandbox_image,
+                sandbox_memory=settings.sandbox_memory, sandbox_cpus=settings.sandbox_cpus,
+                sandbox_timeout=settings.sandbox_timeout)
             for _ in range(20):
                 payload = {"model": settings.model, "messages": self.messages,
                            "temperature": settings.temperature, "top_p": settings.top_p,
                            "max_tokens": settings.max_tokens}
                 specs = registry.specs()
+                if allow_write:
+                    specs = [s for s in specs if s["function"]["name"] != "write_file"]
+                    specs.append({"type": "function", "function": {"name": "write_file",
+                        "description": "Propose a complete file replacement. It will be staged for user review and NOT written to disk.",
+                        "parameters": {"type": "object", "additionalProperties": False,
+                            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                            "required": ["path", "content"]}}})
                 if specs:
                     payload.update({"tools": specs, "tool_choice": "auto"})
-                response = httpx.post(url, json=payload, headers=headers,
-                                      timeout=settings.request_timeout)
-                response.raise_for_status()
-                data = response.json()
-                message = data["choices"][0]["message"]
+                message = self._stream_request(settings, payload)
                 self.messages.append(message)
                 calls = message.get("tool_calls") or []
                 if not calls:
-                    self.events.put(("answer", message.get("content") or "(empty response)"))
+                    if not message.get("content"):
+                        self.events.put(("answer", "(empty response)"))
+                    else:
+                        self.events.put(("answer_done", None))
                     break
                 for call in calls:
                     fn = call.get("function", {})
                     name, args = fn.get("name", ""), fn.get("arguments", "{}")
-                    self.events.put(("tool", f"↳ {name}({args[:500]})"))
+                    self.events.put(("tool", f"{name}({args[:400]})"))
                     try:
-                        result = registry.execute(name, args)
+                        if name == "write_file":
+                            parsed = json.loads(args or "{}")
+                            result = self._proposal(parsed["path"], parsed["content"])
+                        else:
+                            result = registry.execute(name, args)
                     except Exception as exc:
                         result = f"TOOL_ERROR: {type(exc).__name__}: {exc}"
                     self.messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
-                                          "name": name, "content": result[:20000]})
+                                          "name": name, "content": str(result)[:20000]})
             else:
                 self.events.put(("answer", "Stopped after 20 tool cycles to prevent runaway execution."))
         except Exception as exc:
@@ -295,29 +492,37 @@ class CodexDesktop(tk.Tk):
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind == "answer":
-                    self._append("CodeAgent", value, "assistant")
+                if kind == "token":
+                    self._stream_token(value)
+                elif kind == "answer_done":
+                    self.chat.configure(state="normal")
+                    self.chat.insert("end", "\n\n")
+                    self.chat.configure(state="disabled")
+                elif kind in {"answer", "task"}:
+                    self._append("CodeAgent" if kind == "answer" else "TASK OUTPUT", value, "assistant" if kind == "answer" else "tool")
                 elif kind == "tool":
                     self._append("TOOL", value, "tool")
                 elif kind == "error":
                     self._append("ERROR", value, "error")
-                elif kind == "diff":
-                    self.diff.delete("1.0", "end")
-                    self.diff.insert("1.0", value)
+                elif kind == "proposal":
+                    self._refresh_proposal_list()
+                    self._append("Pending change", f"{value} · review the file diff before accepting.", "assistant")
+                elif kind == "gitstatus":
+                    self.status.configure(text=f"READY · {value[:120]}")
                 elif kind == "finished":
                     self.busy = False
                     self.send_button.configure(state="normal")
-                    self.status.configure(text="●  READY · ONE LLAMA.CPP MODEL")
+                    self.status.configure(text="● READY · ONE LLAMA.CPP MODEL")
                     self.refresh_files()
                     self.refresh_diff()
         except queue.Empty:
             pass
-        self.after(100, self._drain)
+        self.after(60, self._drain)
 
 
 def main() -> None:
     app = CodexDesktop()
-    app._append("CodeAgent", "Local-first coding workspace · one llama.cpp model · tool-driven edits.", "assistant")
+    app._append("CodeAgent", "Streaming local coding workspace · staged per-file edits · explicit review · IDE launchers.", "assistant")
     app.mainloop()
 
 

@@ -117,3 +117,33 @@ def test_workspace_rejects_non_loopback_host_header(tmp_path: Path):
     client = TestClient(create_app(tmp_path))
     response = client.get("/api/health", headers={"host": "attacker.example"})
     assert response.status_code == 403
+
+
+
+def test_monaco_is_served_locally_and_health_reports_offline_readiness(tmp_path: Path):
+    from pathlib import Path as LocalPath
+
+    client = TestClient(create_app(tmp_path))
+    package_web = LocalPath(__file__).resolve().parents[1] / "src" / "codeagent" / "web"
+    loader = package_web / "vendor" / "monaco" / "vs" / "loader.js"
+    health = client.get("/api/health").json()
+    assert health["editor"]["name"] == "Monaco"
+    assert health["editor"]["offline_ready"] is loader.is_file()
+    if loader.is_file():
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "cdnjs.cloudflare.com" not in response.text
+        assert 'src="/vendor/monaco/vs/loader.js"' in response.text
+        assert client.get("/vendor/monaco/vs/loader.js").status_code == 200
+    else:
+        assert client.get("/").status_code == 503
+
+
+def test_desktop_launcher_is_independent_of_tkinter():
+    import inspect
+    from codeagent import desktop
+
+    source = inspect.getsource(desktop)
+    assert "tkinter" not in source.casefold()
+    assert "codex_ui" not in source
+    assert "webview.create_window" in source

@@ -13,7 +13,7 @@ from .worktrees import WorktreeManager
 
 
 _FAILURE_PATTERNS = (
-    re.compile(r"^(FAILED|ERROR)\s+(.+?)(?:\s+-\s+.*)?$", re.MULTILINE),
+    re.compile(r"^(?:FAILED|ERROR)\s+(.+?)(?:\s+-\s+.*)?$", re.MULTILINE),
     re.compile(r"^\s*(?:FAIL|ERROR):\s*(.+)$", re.MULTILINE),
 )
 

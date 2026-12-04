@@ -16,7 +16,8 @@ python -m PyInstaller --noconfirm --clean --onedir --console \
 
 npm install --no-audit --no-fund
 npm run dist:linux
-find release/electron -maxdepth 1 -type f -name "*.AppImage" -print -quit | grep -q .
+test -x release/electron/linux-unpacked/CodeAgent
 mkdir -p release
-APPIMAGE="$(find release/electron -maxdepth 1 -type f -name "*.AppImage" -print -quit)"
-sha256sum "$APPIMAGE" > release/SHA256SUMS-linux.txt
+ tar -czf release/CodeAgent-Linux-x86_64.tar.gz -C release/electron linux-unpacked
+mkdir -p release
+sha256sum release/CodeAgent-Linux-x86_64.tar.gz > release/SHA256SUMS-linux.txt

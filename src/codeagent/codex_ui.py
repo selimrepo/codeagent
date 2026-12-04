@@ -5,8 +5,6 @@ profiles, role fan-out, or independent reviewer model are created here.
 """
 from __future__ import annotations
 
-import json
-import os
 import queue
 import subprocess
 import threading

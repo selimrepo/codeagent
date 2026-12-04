@@ -1,12 +1,12 @@
 # CodeAgent
 
-Local-first software engineering workspace: Codex-style desktop UI, one llama.cpp model, tool-driven repository editing, Docker sandbox, Tree-sitter code intelligence, Git worktrees, MCP stdio and evidence-based evaluation.
+Local-first software engineering workspace: Monaco-first native desktop UI, local llama.cpp models, tool-driven repository editing, Docker sandbox, Tree-sitter code intelligence, Git worktrees, MCP stdio and evidence-based evaluation.
 
 ## What CodeAgent provides
 
 CodeAgent has two complementary execution modes:
 
-- **Desktop coding workspace:** a single OpenAI-compatible model for interactive coding, live streaming, staged per-file edits, diff review, session save/load, IDE launchers and Docker task execution.
+- **Desktop coding workspace:** the native desktop shell embeds the same Monaco web workspace used by the local browser mode. It provides project conversations, editor tabs, AI diff review, agent orchestration, IDE control and Docker task execution. Tkinter is not imported or required by the desktop launcher.
 - **Autonomous engineering workspace:** five independently configured roles — Architect, Developer, Tester, Reviewer and Debugger — with separate model clients/conversations, persisted task dependencies, isolated Git worktrees, approval-gated patches, Docker test execution, regression analysis and a separately approved merge.
 
 These modes are intentionally distinct. The regular desktop chat does not silently fan a prompt out to the five-agent system; use the **Autonomous workspace** window (or the CLI) when you want the full engineering lifecycle.
@@ -302,4 +302,4 @@ Monaco is loaded from a pinned CDN release; internet access is therefore needed 
 - Token totals and VRAM are shown only when the llama.cpp metrics endpoint and NVIDIA tooling export them. Missing metrics are shown as unavailable, not fabricated.
 - IDE debugger control uses authenticated loopback VS Code / JetBrains / Unity adapters. VS Code exposes debug status/start/stop and breakpoint list/add/remove; JetBrains exposes its supported debugger pause/resume/step controls. Mutations require `CODEAGENT_ALLOW_WRITE=true` and adapter-level approval. No standalone debugger is fabricated when an IDE bridge is unavailable.
 
-The web workspace is an opt-in interface alongside the existing desktop application. For production deployment beyond a single-user local machine, add an authenticated reverse proxy, TLS, OS-level process isolation, audit retention and a dedicated service account; do not expose this loopback development service directly to a network.
+The browser workspace is an optional way to open the same application UI; the native Monaco webview is the default `codeagent-gui` desktop experience. For production deployment beyond a single-user local machine, add an authenticated reverse proxy, TLS, OS-level process isolation, audit retention and a dedicated service account; do not expose this loopback development service directly to a network.

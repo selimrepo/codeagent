@@ -1,12 +1,9 @@
-"""Platform-specific desktop entry point."""
-import os
+"""Cross-platform Codex-style desktop entry point."""
 
 
 def main() -> None:
-    if os.name == "nt":
-        from .tk_gui import main as desktop_main
-    else:
-        from .gui import main as desktop_main
+    # One desktop experience on Windows and Linux; no GTK/MSYS2 split.
+    from .codex_ui import main as desktop_main
     desktop_main()
 
 

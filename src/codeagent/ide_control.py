@@ -27,7 +27,8 @@ COMMANDS = {
     "vscode": {
         "vscode.status", "vscode.workspace.info", "vscode.diagnostics",
         "vscode.tasks.list", "vscode.tasks.run", "vscode.debug.status",
-        "vscode.debug.start", "vscode.debug.stop", "vscode.editor.active",
+        "vscode.debug.start", "vscode.debug.stop", "vscode.debug.breakpoints.list",
+        "vscode.debug.breakpoints.add", "vscode.debug.breakpoints.remove", "vscode.editor.active",
     },
     "jetbrains": {
         "jetbrains.status", "jetbrains.run-configurations.list",
@@ -41,7 +42,7 @@ COMMANDS = {
 READ_ONLY_COMMANDS = {
     "unity": {"unity.status", "unity.hierarchy.list", "unity.selection.get", "unity.inspector.get"},
     "vscode": {"vscode.status", "vscode.workspace.info", "vscode.diagnostics", "vscode.tasks.list",
-               "vscode.debug.status", "vscode.editor.active"},
+               "vscode.debug.status", "vscode.debug.breakpoints.list", "vscode.editor.active"},
     "jetbrains": {"jetbrains.status", "jetbrains.run-configurations.list", "jetbrains.android.sdk",
                   "android.adb.devices", "android.emulator.list", "android.gradle.status", "jetbrains.debugger.status"},
 }

@@ -449,6 +449,37 @@ def create_app(workspace: Path | None = None) -> FastAPI:
         finally:
             await pipeline.close()
 
+    @app.post("/api/patches/{run_id}/reject")
+    async def reject_patch(run_id: str, body: PatchDecision):
+        if not body.approved:
+            raise HTTPException(400, "Explicit approved=true is required to confirm rejection")
+        if not __import__("re").fullmatch(r"[a-f0-9]{32}", run_id):
+            raise HTTPException(400, "Invalid run id")
+        state_file = root / ".codeagent" / "engineering" / (run_id + ".json")
+        if not state_file.is_file():
+            raise HTTPException(404, "Engineering run not found")
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            if state.get("phase") != "awaiting_approval":
+                raise HTTPException(409, "Run is not awaiting patch review")
+            patch_id = state.get("patch_id", "")
+            patch_file = root / ".codeagent" / "engineering" / run_id / "patches" / (patch_id + ".json")
+            if patch_file.is_file():
+                patch = json.loads(patch_file.read_text(encoding="utf-8"))
+                if patch.get("status") == "pending":
+                    patch["status"] = "rejected"
+                    temp_patch = patch_file.with_suffix(".tmp")
+                    temp_patch.write_text(json.dumps(patch, indent=2), encoding="utf-8")
+                    os.replace(temp_patch, patch_file)
+            state["phase"] = "patch_rejected"
+            state["final_status"] = "operator_rejected"
+            temp_state = state_file.with_suffix(".tmp")
+            temp_state.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(temp_state, state_file)
+            return {"run_id": run_id, "status": "rejected"}
+        except (OSError, ValueError, TypeError) as exc:
+            raise HTTPException(500, f"Could not reject patch: {exc}") from exc
+
     return app
 
 

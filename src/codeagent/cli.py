@@ -131,6 +131,10 @@ def orchestrate(action: str = typer.Argument(...), workspace: Path = typer.Optio
             output = engine.ready()
         elif action == "list":
             output = engine.list()
+        elif action == "graph":
+            nodes = engine.list()
+            output = {"nodes": nodes, "edges": [{"from": dep, "to": node["id"]}
+                       for node in nodes for dep in node["dependencies"]]}
         elif action == "show":
             output = engine.get(task_id)
         elif action == "transition":
@@ -138,7 +142,7 @@ def orchestrate(action: str = typer.Argument(...), workspace: Path = typer.Optio
                 raise typer.BadParameter("--status is required")
             output = engine.transition(task_id, status, {"note": result} if result else None)
         else:
-            raise typer.BadParameter("action: create|ready|list|show|transition")
+            raise typer.BadParameter("action: create|ready|list|graph|show|transition")
         console.print_json(json.dumps(output, ensure_ascii=False))
     finally:
         engine.close()

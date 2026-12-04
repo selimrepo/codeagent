@@ -12,7 +12,7 @@ dependencies = ["httpx>=0.27,<1", "pydantic>=2.7,<3", "pydantic-settings>=2.2,<3
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff>=0.5,<1", "mypy>=1.10,<2", "fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.27,<1"]
 web = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.30,<1"]
-gui = []
+desktop = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.30,<1", "pywebview>=5,<7"]
 
 [project.scripts]
 codeagent = "codeagent.cli:app"
@@ -21,3 +21,7 @@ codeagent-web = "codeagent.web_workspace:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/codeagent"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/codeagent/web/index.html" = "codeagent/web/index.html"
+"src/codeagent/web/vendor" = "codeagent/web/vendor"

@@ -22,7 +22,7 @@ function reservePort() {
 function backendCommand() {
   if (app.isPackaged) {
     const executable = process.platform === "win32" ? "codeagent-web.exe" : "codeagent-web";
-    return { command: path.join(process.resourcesPath, "backend", executable), args: [] };
+    return { command: path.join(process.resourcesPath, "backend", "codeagent-web", executable), args: [] };
   }
   return {
     command: process.env.CODEAGENT_PYTHON || (process.platform === "win32" ? "py" : "python3"),

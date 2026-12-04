@@ -7,6 +7,7 @@ The desktop application itself serves the copied files from localhost.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -36,9 +37,14 @@ def check_assets() -> bool:
 def vendor(offline: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="codeagent-monaco-") as temporary:
         temp = Path(temporary)
-        command = ["npm", "pack", f"monaco-editor@{VERSION}", "--pack-destination", str(temp)]
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        if not npm:
+            raise RuntimeError("Node.js and npm are required only to vendor Monaco once.")
+        npm_args = [npm, "pack", f"monaco-editor@{VERSION}", "--pack-destination", str(temp)]
         if offline:
-            command.append("--offline")
+            npm_args.append("--offline")
+        command = ([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/s", "/c", subprocess.list2cmdline(npm_args)]
+                   if os.name == "nt" else npm_args)
         try:
             result = subprocess.run(command, check=True, capture_output=True, text=True)
         except FileNotFoundError as exc:

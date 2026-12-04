@@ -116,6 +116,9 @@ def create_app(workspace: Path | None = None) -> FastAPI:
           role TEXT NOT NULL CHECK(role IN ('user','assistant','system')),
           content TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS messages_conversation_created ON messages(conversation_id,created);
+        CREATE TABLE IF NOT EXISTS jobs(
+          id TEXT PRIMARY KEY, mode TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL,
+          created REAL NOT NULL, updated REAL NOT NULL, result TEXT, error TEXT);
         CREATE TABLE IF NOT EXISTS events(
           id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, kind TEXT NOT NULL,
           payload TEXT NOT NULL, created REAL NOT NULL);
@@ -216,6 +219,21 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             rows = db.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY created,id", (cid,)).fetchall()
         return [dict(row) | {"metadata": json.loads(row["metadata"])} for row in rows]
 
+    with connect() as db:
+        for row in db.execute("SELECT * FROM jobs ORDER BY created").fetchall():
+            app.state.jobs[row["id"]] = {"id": row["id"], "mode": row["mode"], "task": row["task"],
+                "status": row["status"], "created": row["created"],
+                "result": json.loads(row["result"]) if row["result"] else None,
+                "error": row["error"], "events": []}
+
+    def persist_job(job: dict[str, Any]):
+        with connect() as db:
+            db.execute("""INSERT INTO jobs(id,mode,task,status,created,updated,result,error)
+                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,
+                updated=excluded.updated,result=excluded.result,error=excluded.error""",
+                (job["id"], job["mode"], job["task"], job["status"], job["created"], time.time(),
+                 json.dumps(job["result"]) if job.get("result") is not None else None, job.get("error")))
+
     def add_message(cid: str, role: str, content: str, metadata: dict | None = None):
         now, mid = time.time(), uuid.uuid4().hex
         with connect() as db:
@@ -282,15 +300,18 @@ def create_app(workspace: Path | None = None) -> FastAPI:
         job = {"id": jid, "mode": body.mode, "task": body.task, "status": "queued",
                "created": time.time(), "events": [], "result": None, "error": None}
         app.state.jobs[jid] = job
+        persist_job(job)
 
         async def emit(kind: str, payload: dict):
             with connect() as db:
                 db.execute("INSERT INTO events(job_id,kind,payload,created) VALUES(?,?,?,?)",
                            (jid, kind, json.dumps(payload), time.time()))
             job["events"].append({"kind": kind, "payload": payload, "created": time.time()})
+            persist_job(job)
 
         async def run_job():
             job["status"] = "running"
+            persist_job(job)
             await emit("job.started", {"mode": body.mode, "task": body.task})
             try:
                 if body.mode == "single":

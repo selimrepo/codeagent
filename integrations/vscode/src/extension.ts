@@ -85,7 +85,10 @@ async function execute(command: string, args: any): Promise<unknown> {
     case "vscode.debug.breakpoints.add": {
       if (args?.approved !== true) throw new Error("Breakpoint changes require approved=true");
       if (typeof args?.file !== "string" || !Number.isInteger(args?.line) || args.line < 1) throw new Error("A workspace file and 1-based line are required");
-      const uri = vscode.Uri.file(path.resolve(args.file));
+      const folders = vscode.workspace.workspaceFolders ?? [];
+      if (folders.length !== 1) throw new Error("Breakpoint management requires exactly one workspace folder");
+      const absolutePath = path.isAbsolute(args.file) ? path.resolve(args.file) : path.resolve(folders[0].uri.fsPath, args.file);
+      const uri = vscode.Uri.file(absolutePath);
       const folder = vscode.workspace.getWorkspaceFolder(uri);
       if (!folder || path.relative(folder.uri.fsPath, uri.fsPath).startsWith("..")) throw new Error("Breakpoint file must be inside an open workspace");
       const column = Number.isInteger(args.column) && args.column > 0 ? args.column : 1;
@@ -97,7 +100,9 @@ async function execute(command: string, args: any): Promise<unknown> {
     case "vscode.debug.breakpoints.remove": {
       if (args?.approved !== true) throw new Error("Breakpoint changes require approved=true");
       if (typeof args?.file !== "string" || !Number.isInteger(args?.line) || args.line < 1) throw new Error("A workspace file and 1-based line are required");
-      const target = path.resolve(args.file);
+      const folders = vscode.workspace.workspaceFolders ?? [];
+      if (folders.length !== 1) throw new Error("Breakpoint management requires exactly one workspace folder");
+      const target = path.isAbsolute(args.file) ? path.resolve(args.file) : path.resolve(folders[0].uri.fsPath, args.file);
       const matches = vscode.debug.breakpoints.filter(bp => bp instanceof vscode.SourceBreakpoint &&
         bp.location.uri.fsPath === target && bp.location.range.start.line + 1 === args.line);
       vscode.debug.removeBreakpoints(matches);

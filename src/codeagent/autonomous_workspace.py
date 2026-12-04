@@ -13,8 +13,8 @@ from .worktrees import WorktreeManager
 
 
 _FAILURE_PATTERNS = (
-    re.compile(r"^(FAILED|ERROR)\\s+(.+?)(?:\\s+-\\s+.*)?$", re.MULTILINE),
-    re.compile(r"^\\s*(?:FAIL|ERROR):\\s*(.+)$", re.MULTILINE),
+    re.compile(r"^(FAILED|ERROR)\s+(.+?)(?:\s+-\s+.*)?$", re.MULTILINE),
+    re.compile(r"^\s*(?:FAIL|ERROR):\s*(.+)$", re.MULTILINE),
 )
 
 
@@ -53,9 +53,9 @@ class AutonomousWorkspace:
 
     def _run_tests(self, workspace: Path, command: str) -> dict[str, Any]:
         result = DockerSandbox(workspace, SandboxLimits()).run(command)
-        match = re.search(r"^exit_code=(\\d+)", result)
+        match = re.search(r"^exit_code=(\d+)", result)
         exit_code = int(match.group(1)) if match else 255
-        output = result.split("\\n", 1)[1] if "\\n" in result else result
+        output = result.split("\n", 1)[1] if "\n" in result else result
         return {
             "command": command,
             "exit_code": exit_code,
@@ -91,8 +91,6 @@ class AutonomousWorkspace:
         before = set(baseline["evidence"].get("failure_signatures", []))
         after = set(candidate["failure_signatures"])
         new_failures = sorted(after - before)
-        # If the test runner fails without recognizable test IDs, treat it as
-        # an unknown regression rather than silently accepting an opaque failure.
         opaque_failure = candidate["exit_code"] != 0 and not after
         report = {
             "baseline_head": baseline["base_head"],

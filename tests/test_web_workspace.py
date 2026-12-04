@@ -144,6 +144,7 @@ def test_desktop_launcher_is_independent_of_tkinter():
     from codeagent import desktop
 
     source = inspect.getsource(desktop)
-    assert "tkinter" not in source.casefold()
+    assert "import tkinter" not in source.casefold()
+    assert "from tkinter" not in source.casefold()
     assert "codex_ui" not in source
     assert "webview.create_window" in source

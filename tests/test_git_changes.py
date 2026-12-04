@@ -36,6 +36,13 @@ def test_diff_includes_tracked_and_untracked_content(tmp_path: Path) -> None:
     assert "+brand new" in diff_for_path(tmp_path, "new.txt")
 
 
+def test_diff_works_before_first_commit(tmp_path: Path) -> None:
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    (tmp_path / "first.py").write_text("print('first')\\n", encoding="utf-8")
+
+    assert "+print('first')" in diff_for_path(tmp_path, "first.py")
+
+
 def test_stage_unstage_and_commit_only_staged_changes(tmp_path: Path) -> None:
     init_repo(tmp_path)
     (tmp_path / "hello.txt").write_text("after\n", encoding="utf-8")

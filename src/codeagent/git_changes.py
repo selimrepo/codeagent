@@ -50,11 +50,13 @@ def diff_for_path(workspace: Path, relative: str) -> str:
     root = workspace.expanduser().resolve()
     target = resolve_workspace_path(root, relative)
     normalized = target.relative_to(root).as_posix()
-    result = _git(root, "diff", "--no-ext-diff", "--unified=3", "HEAD", "--", normalized, check=False)
-    if result.returncode not in {0}:
-        raise RuntimeError((result.stderr or result.stdout).strip() or "Unable to read Git diff")
-    if result.stdout:
-        return result.stdout
+    head = _git(root, "rev-parse", "--verify", "HEAD", check=False)
+    if head.returncode == 0:
+        result = _git(root, "diff", "--no-ext-diff", "--unified=3", "HEAD", "--", normalized, check=False)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout).strip() or "Unable to read Git diff")
+        if result.stdout:
+            return result.stdout
     if target.exists() and target.is_file():
         content = target.read_text(encoding="utf-8")
         lines = list(difflib.unified_diff([], content.splitlines(keepends=True),

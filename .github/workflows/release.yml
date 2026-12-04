@@ -58,7 +58,7 @@ jobs:
           $Installer = Get-ChildItem release/electron -Filter '*.exe' | Select-Object -First 1
           if (-not $Installer) { throw 'Electron installer missing' }
           Copy-Item $Installer.FullName release/CodeAgent-Windows-x86_64.exe -Force
-          Get-FileHash release/CodeAgent-Windows-x86_64.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  CodeAgent-Windows-x86_64.zip" } | Set-Content release/SHA256SUMS-windows.txt
+          Get-FileHash release/CodeAgent-Windows-x86_64.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  CodeAgent-Windows-x86_64.exe" } | Set-Content release/SHA256SUMS-windows.txt
       - name: Upload Windows release package
         uses: actions/upload-artifact@v4
         with:

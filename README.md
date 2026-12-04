@@ -29,30 +29,32 @@ These modes are intentionally distinct. The regular desktop chat does not silent
 - OpenAI-compatible local or remote model endpoint (llama.cpp supported)
 
 ## Install
-```powershell
+
+Windows (Python 3.12+, Node.js/npm for the one-time Monaco asset bootstrap):
+\`\`\`powershell
 git clone https://github.com/selimrepo/codeagent.git
 cd codeagent
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-```
+python -m pip install -e ".[dev,desktop]"
+python scripts/vendor_monaco.py
+codeagent-gui --workspace D:\Projects\MyProject
+\`\`\`
 
-Linux (Python 3.12+, Git and Docker must already be installed):
-```bash
+Linux (Python 3.12+, Node.js/npm for the one-time asset bootstrap, and WebKitGTK for the native window):
+\`\`\`bash
 git clone https://github.com/selimrepo/codeagent.git
 cd codeagent
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev]"
-```
+python -m pip install -e ".[dev,desktop]"
+python scripts/vendor_monaco.py
+codeagent-gui --workspace /path/to/project
+\`\`\`
 
-Launch the interactive desktop after installation:
-```powershell
-codeagent-gui
-```
-On Linux, run the same `codeagent-gui` command from a graphical desktop session with Tk support installed.
+The desktop launcher opens the Monaco workspace in a native WebView. It does not import Tkinter or launch the legacy UI. Windows requires the WebView2 runtime; Linux requires WebKitGTK. Node.js/npm is used only to fetch and copy the pinned Monaco distribution during the initial source bootstrap; it is not used by CodeAgent at runtime.
 
-Build sandbox: `codeagent build-sandbox`.
+Build sandbox: \`codeagent build-sandbox\`.
 
 ## Local llama.cpp: five independent model profiles
 
@@ -271,27 +273,29 @@ The GUI is deliberately single-model: the desktop does not fan tasks out to the 
 File edits are staged by default in the desktop workflow and require explicit acceptance. Shell tasks execute in the configured Docker sandbox; Docker is not a VM security boundary.
 
 
-## Web engineering workspace (Monaco)
+## Monaco workspace and fully offline runtime
 
-Install the web extra and launch the local browser workspace:
+The native desktop and optional browser workspace use the same Monaco UI. Monaco Editor 0.52.2 is served from the local CodeAgent process; the page, editor loader, editor modules and web workers are not loaded from a CDN.
 
-```powershell
+For a source checkout, vendor the pinned editor once:
+\`\`\`bash
+python scripts/vendor_monaco.py
+# If the npm package is already cached, force an offline-only bootstrap:
+python scripts/vendor_monaco.py --offline
+# Verify the local editor distribution without network access:
+python scripts/vendor_monaco.py --check
+\`\`\`
+
+After vendoring, editor runtime needs no internet connection and no Node.js. The official Windows/Linux standalone packages bundle Monaco assets and the Python application. A fully disconnected machine can run those packages without npm or an asset download. The local llama.cpp endpoint must of course be running for model inference; it can also be completely local.
+
+To run the optional browser interface instead of the native desktop:
+\`\`\`powershell
 pip install -e ".[web]"
 $env:CODEAGENT_BASE_URL = "http://127.0.0.1:8080/v1"
 $env:CODEAGENT_MODEL = "your-llama-server-model"
-# Enable writes only when you want the editor and five-agent patch workflow to modify files.
-$env:CODEAGENT_ALLOW_WRITE = "true"
-# Optional: enable the Docker-only terminal after installing Docker and the sandbox image.
-$env:CODEAGENT_ALLOW_SHELL = "true"
-$env:CODEAGENT_WEB_ENABLE_TERMINAL = "true"
 codeagent-web --workspace D:\Projects\MyProject
-```
-
-Open `http://127.0.0.1:8765`. The web workspace adds a Monaco editor, file tabs,
-project-scoped SQLite conversations, single-model and five-agent task modes,
-agent job history, test/terminal output, patch approval queue and live llama.cpp /
-NVIDIA telemetry. Conversations are stored in `.codeagent/web/workspace.sqlite3`.
-Monaco is loaded from a pinned CDN release; internet access is therefore needed for the editor bundle on first load. The model endpoint and workspace operations remain local. The editor falls back with an error message when the CDN is unavailable.
+\`\`\`
+Open \`http://127.0.0.1:8765\`. Conversations are stored in \`.codeagent/web/workspace.sqlite3\`. The browser workspace exposes project-scoped chats, single-model/five-agent modes, tool events, Docker terminal, patch review, IDE debugger controls and llama.cpp/NVIDIA telemetry.
 
 ### Web security and operational controls
 

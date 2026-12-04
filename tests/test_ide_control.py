@@ -39,3 +39,14 @@ def test_mutating_command_requires_operator_permission(monkeypatch):
     import asyncio
     with pytest.raises(PermissionError, match="--allow-write"):
         asyncio.run(IDEControlClient().execute("unity", "unity.gameobject.create", {"name": "Enemy"}))
+
+
+
+def test_vscode_breakpoint_commands_are_allowlisted_and_mutations_are_gated(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("CODEAGENT_VSCODE_TOKEN", "secret")
+    with pytest.raises(PermissionError, match="--allow-write"):
+        asyncio.run(IDEControlClient().execute(
+            "vscode", "vscode.debug.breakpoints.add",
+            {"approved": True, "file": "src/main.py", "line": 12}))

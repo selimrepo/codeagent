@@ -141,6 +141,7 @@ def test_monaco_is_served_locally_and_health_reports_offline_readiness(tmp_path:
 
 def test_desktop_launcher_is_independent_of_tkinter():
     import inspect
+    from pathlib import Path
     from codeagent import desktop
 
     source = inspect.getsource(desktop)
@@ -148,7 +149,7 @@ def test_desktop_launcher_is_independent_of_tkinter():
     assert "from tkinter" not in source.casefold()
     assert "codex_ui" not in source
     assert "webview.create_window" in source
-    desktop_entry = LocalPath(__file__).resolve().parents[1] / "scripts" / "desktop_entry.py"
+    desktop_entry = Path(__file__).resolve().parents[1] / "scripts" / "desktop_entry.py"
     entry_source = desktop_entry.read_text(encoding="utf-8")
     assert "codeagent.desktop" in entry_source
     assert "tk_gui" not in entry_source and "codex_ui" not in entry_source

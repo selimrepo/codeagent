@@ -161,6 +161,13 @@ CODEAGENT_REQUEST_TIMEOUT=180
 - **Task execution:** Run a typed command through the existing Docker sandbox from the desktop task bar. Docker task execution is disabled until explicitly enabled.
 - **Repository explorer and Git status:** Browse files and refresh the working-tree status while keeping one shared local-model conversation.
 
+### Advanced desktop controls
+
+- **Stop generation:** Cancel an active SSE response and prevent additional tool cycles. Text received before cancellation remains in the conversation.
+- **Session persistence:** Save and restore JSON conversation sessions, workspace association and pending file proposals. Session files can contain source code and tool output; store them accordingly.
+- **Live inference telemetry:** Approximate time-to-first-token, generated tokens/second (estimated from streamed characters) and streamed character count. These are UI estimates, not llama.cpp server-side token counters.
+- **Safe session loading:** Validate session format/version, message roles and workspace existence before restoring.
+
 The GUI is deliberately single-model: the desktop does not fan tasks out to the five-role orchestration system. The existing CLI/MCP engineering lifecycle remains available separately. IDE launch buttons open the project; they do not claim to inject commands into an IDE's private terminal or control its debugger. For deeper in-IDE task/debug integration, use the authenticated IDE adapters described in [Universal IDE Control](integrations/README.md).
 
 File edits are staged by default in the desktop workflow and require explicit acceptance. Shell tasks execute in the configured Docker sandbox; Docker is not a VM security boundary.

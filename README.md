@@ -269,3 +269,33 @@ The UI also supports resuming a saved run: paste its run ID into the Run ID fiel
 The GUI is deliberately single-model: the desktop does not fan tasks out to the five-role orchestration system. The existing CLI/MCP engineering lifecycle remains available separately. IDE launch buttons open the project; they do not claim to inject commands into an IDE's private terminal or control its debugger. For deeper in-IDE task/debug integration, use the authenticated IDE adapters described in [Universal IDE Control](integrations/README.md).
 
 File edits are staged by default in the desktop workflow and require explicit acceptance. Shell tasks execute in the configured Docker sandbox; Docker is not a VM security boundary.
+
+
+## Web engineering workspace (Monaco)
+
+Install the web extra and launch the local browser workspace:
+
+```powershell
+pip install -e ".[web]"
+$env:CODEAGENT_BASE_URL = "http://127.0.0.1:8080/v1"
+$env:CODEAGENT_MODEL = "your-llama-server-model"
+codeagent-web --workspace D:\Projects\MyProject
+```
+
+Open `http://127.0.0.1:8765`. The web workspace adds a Monaco editor, file tabs,
+project-scoped SQLite conversations, single-model and five-agent task modes,
+agent job history, test/terminal output, patch approval queue and live llama.cpp /
+NVIDIA telemetry. Conversations are stored in `.codeagent/web/workspace.sqlite3`.
+Monaco is loaded from a pinned CDN release; the editor falls back with an error message
+when the CDN is unavailable.
+
+### Web security and operational controls
+
+- The server binds to loopback by default and rejects non-loopback Host headers and cross-origin mutations.
+- File writes require `CODEAGENT_ALLOW_WRITE=true` and use SHA-256 optimistic concurrency checks plus atomic replacement. Sensitive files, symlinks, and paths outside the workspace are rejected.
+- The terminal is disabled by default. Set `CODEAGENT_WEB_ENABLE_TERMINAL=true` to enable argv-only execution of a fixed command allowlist; shell metacharacters are not evaluated. Commands run as the current OS user, so use a dedicated unprivileged account or disposable VM for untrusted repositories.
+- Five-agent mode uses the existing independent role profiles and worktree pipeline. It stages a patch and leaves it awaiting explicit approval; it does not silently merge into the primary checkout.
+- Token totals and VRAM are shown only when the llama.cpp metrics endpoint and NVIDIA tooling export them. Missing metrics are shown as unavailable, not fabricated.
+- IDE debugger control continues through the authenticated VS Code / JetBrains / Unity adapters. The web UI does not pretend to provide a standalone debugger when no IDE adapter is connected.
+
+The web workspace is an opt-in interface alongside the existing desktop application. For production deployment beyond a single-user local machine, add an authenticated reverse proxy, TLS, OS-level process isolation, audit retention and a dedicated service account; do not expose this loopback development service directly to a network.

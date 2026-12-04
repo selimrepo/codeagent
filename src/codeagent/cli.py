@@ -268,8 +268,6 @@ def autonomous(action: str = typer.Argument(..., help="baseline|regress|merge"),
     except (ValueError, RuntimeError, PermissionError, FileNotFoundError, TimeoutError) as exc:
         console.print(f"[red]Autonomous workspace error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
-    finally:
-        engine.worktrees  # Keep manager state available for the command lifetime.
 
 
 if __name__ == "__main__":

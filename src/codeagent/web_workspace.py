@@ -30,7 +30,13 @@ from .safety import PolicyError
 MAX_BODY = 2_000_000
 MAX_OUTPUT = 200_000
 SENSITIVE_PARTS = {".git", ".codeagent", ".ssh", ".aws", ".azure"}
-SENSITIVE_NAMES = {".env", ".npmrc", ".pypirc", "credentials", "credentials.json"}
+SENSITIVE_NAMES = {".env", ".npmrc", ".pypirc", "credentials", "credentials.json",
+                   "id_rsa", "id_ed25519", ".netrc", ".git-credentials"}
+
+
+def _sensitive_name(name: str) -> bool:
+    folded = name.casefold()
+    return folded in SENSITIVE_NAMES or folded.startswith(".env.") or folded.endswith((".pem", ".key", ".p12", ".pfx"))
 
 
 def _hash(data: bytes) -> str:
@@ -60,7 +66,7 @@ def _safe_path(root: Path, value: str) -> Path:
     relative = candidate.relative_to(root)
     if any(part.casefold() in SENSITIVE_PARTS for part in relative.parts):
         raise PermissionError("Protected directory")
-    if candidate.name.casefold() in SENSITIVE_NAMES or candidate.suffix.casefold() in {".pem", ".key", ".p12", ".pfx"}:
+    if _sensitive_name(candidate.name):
         raise PermissionError("Protected file")
     return candidate
 
@@ -221,7 +227,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             raise HTTPException(400, "Not a directory")
         items = []
         for item in sorted(directory.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold())):
-            if item.name.casefold() in SENSITIVE_PARTS or item.name.casefold() in SENSITIVE_NAMES or item.is_symlink():
+            if item.name.casefold() in SENSITIVE_PARTS or _sensitive_name(item.name) or item.is_symlink():
                 continue
             try:
                 rel = item.relative_to(root).as_posix()

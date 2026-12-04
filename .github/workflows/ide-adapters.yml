@@ -1,5 +1,13 @@
 name: IDE adapter validation
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/codeagent/ide_control.py"
+      - "src/codeagent/mcp_server.py"
+      - "tests/test_ide_control.py"
+      - "integrations/**"
+      - ".github/workflows/ide-adapters.yml"
   pull_request:
     branches: [main]
     paths:

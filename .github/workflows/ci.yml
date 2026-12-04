@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, implementation, engineering-platform-v03, native-windows-desktop-v2]
+    branches: [main, implementation, engineering-platform-v03, native-windows-desktop-v2, electron-desktop]
   pull_request:
     branches: [main]
 concurrency:
@@ -44,7 +44,6 @@ jobs:
         with:
           name: CodeAgent-Windows-Standalone
           path: |
-            dist/CodeAgentDesktop.exe
-            dist/codeagent.exe
+            release/electron/*.exe
           if-no-files-found: error
           retention-days: 30

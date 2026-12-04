@@ -36,8 +36,8 @@ git clone https://github.com/selimrepo/codeagent.git
 cd codeagent
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev,desktop]"
 python scripts/vendor_monaco.py
+python -m pip install -e ".[dev,desktop]"
 codeagent-gui --workspace D:\Projects\MyProject
 ```
 

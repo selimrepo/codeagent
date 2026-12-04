@@ -1,6 +1,6 @@
 # CodeAgent
 
-Local-first autonomous software engineering platform: Docker sandbox, Tree-sitter multi-language code intelligence, Git worktrees, reviewable patches, role-based task orchestration, MCP stdio and evidence-based evaluation.
+Local-first software engineering workspace: Codex-style desktop UI, one llama.cpp model, tool-driven repository editing, Docker sandbox, Tree-sitter code intelligence, Git worktrees, MCP stdio and evidence-based evaluation.
 
 ## Requirements
 - Python 3.12+

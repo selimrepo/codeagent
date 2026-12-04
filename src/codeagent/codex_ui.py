@@ -777,8 +777,14 @@ class CodexDesktop(tk.Tk):
         ttk.Button(buttons, text="Approve patch + test/review",
                    command=lambda: launch("resume")).pack(side="left", padx=5)
         ttk.Button(buttons, text="Refresh run status", command=lambda: launch("status")).pack(side="left", padx=5)
-        run_info = ttk.Label(overview, text="No active engineering run.", style="Muted.TLabel")
-        run_info.pack(anchor="w", pady=(0, 5))
+        run_controls = ttk.Frame(overview)
+        run_controls.pack(fill="x", pady=(0, 5))
+        ttk.Label(run_controls, text="Run ID").pack(side="left")
+        run_id_entry = ttk.Entry(run_controls, width=36)
+        run_id_entry.pack(side="left", padx=6)
+        ttk.Button(run_controls, text="Load run", command=lambda: load_run()).pack(side="left")
+        run_info = ttk.Label(run_controls, text="No active engineering run.", style="Muted.TLabel")
+        run_info.pack(side="left", padx=12)
         ttk.Label(overview, text="Architect plan / execution evidence").pack(anchor="w")
         plan_view = tk.Text(overview, height=10, bg="#111318", fg="#dce3ee",
                             relief="flat", wrap="word", font=("Consolas", 9))
@@ -861,6 +867,9 @@ class CodexDesktop(tk.Tk):
                 return
             command = test_entry.get().strip()
             task = task_entry.get("1.0", "end").strip()
+            requested_run_id = run_id_entry.get().strip()
+            if action in {"status", "resume"} and requested_run_id:
+                state["run_id"] = requested_run_id
             write_allowed = allow_write.get()
             shell_allowed = allow_shell.get()
             iteration_count = int(iterations.get())
@@ -935,6 +944,14 @@ class CodexDesktop(tk.Tk):
                 selected_label.configure(text=f"Selected worktree: {state['worktree_id']} · {values[0]}")
                 tabs.select(worktree_tab)
 
+        def load_run() -> None:
+            run_id = run_id_entry.get().strip()
+            if not run_id:
+                messagebox.showwarning("Run ID required", "Paste a previously created engineering run ID.", parent=win)
+                return
+            state["run_id"] = run_id
+            launch("status")
+
         def approve_merge() -> None:
             if state["busy"]:
                 return
@@ -967,6 +984,8 @@ class CodexDesktop(tk.Tk):
         def update_run(data: dict) -> None:
             state["run_id"] = data.get("id", state["run_id"])
             state["worktree_id"] = data.get("worktree_id", state["worktree_id"])
+            run_id_entry.delete(0, "end")
+            run_id_entry.insert(0, state["run_id"])
             run_info.configure(text=f"Run {state['run_id'] or '—'} · phase: {data.get('phase', 'unknown')} · worktree: {state['worktree_id'] or '—'}")
             set_text(plan_view, data.get("plan", data.get("message", "")))
             set_text(patch_view, data.get("patch_preview", ""))

@@ -342,7 +342,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
                     if not settings.allow_write:
                         raise PermissionError("Five-agent mode requires CODEAGENT_ALLOW_WRITE=true; patches remain staged for approval.")
                     from .engineering import EngineeringPipeline
-                    pipeline = EngineeringPipeline(settings)
+                    pipeline = EngineeringPipeline(settings, event_callback=emit)
                     try:
                         result = await pipeline.run(body.task, test_command=body.test_command)
                     finally:
@@ -357,6 +357,21 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
         app.state.tasks[jid] = asyncio.create_task(run_job())
         return {"id": jid, "status": "queued"}
+
+    @app.get("/api/agent-graph")
+    async def agent_graph():
+        path = root / ".codeagent" / "orchestrator.sqlite3"
+        if not path.is_file():
+            return {"tasks": []}
+        try:
+            uri = "file:" + path.resolve().as_posix() + "?mode=ro"
+            with sqlite3.connect(uri, uri=True, timeout=1) as db:
+                rows = db.execute("SELECT id,role,title,status,dependencies,result,attempts,created,updated FROM tasks ORDER BY created DESC LIMIT 100").fetchall()
+            return {"tasks": [{"id": r[0], "role": r[1], "title": r[2], "status": r[3],
+                "dependencies": json.loads(r[4]), "result": json.loads(r[5]) if r[5] else None,
+                "attempts": r[6], "created": r[7], "updated": r[8]} for r in rows]}
+        except sqlite3.Error as exc:
+            raise HTTPException(503, f"Agent graph unavailable: {exc}") from exc
 
     @app.get("/api/agents")
     async def list_agents():

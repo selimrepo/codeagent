@@ -127,39 +127,40 @@ Tree-sitter provides syntax and source locations; it cannot infer full types by 
 
 ## Desktop application
 
-CodeAgent provides a desktop control center with a platform-native frontend:
-- **Windows 10/11:** native Tkinter UI. No MSYS2, GTK4, or PyGObject.
-- **Linux:** GTK4/PyGObject UI (Ubuntu 24.04+ recommended).
+The desktop application is a Codex-style, single-model workspace backed by one OpenAI-compatible llama.cpp endpoint.
 
-### Windows 10/11 — standalone, no Python installation required
-
-Download and extract the `CodeAgent-Windows-Standalone` artifact from the latest successful [GitHub Actions CI run](https://github.com/selimrepo/codeagent/actions/workflows/ci.yml). Keep both files in the same directory:
-- `CodeAgentDesktop.exe` — desktop application
-- `codeagent.exe` — companion CLI used by desktop task operations
-
-Double-click `CodeAgentDesktop.exe`. No MSYS2, GTK runtime, Python, or separate installer is needed. llama.cpp and GGUF model files remain separately installed/provided by the operator.
-
-To build the standalone package yourself from a Windows machine with Python 3.12+:
+### Install and launch
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
+pip install -e ".[dev]"
+codeagent-gui
 ```
 
-The executables are written to `dist\\CodeAgentDesktop.exe` and `dist\\codeagent.exe`. For source mode, install the project with `pip install -e .` and launch `scripts\\run_gui_windows.cmd`. The source-mode installer checks that the official Windows Python distribution includes Tcl/Tk.
+Start llama.cpp separately, for example:
 
-### Linux (Ubuntu 24.04+ recommended)
-
-GTK4/PyGObject are native system dependencies. From the repository root:
-
-```bash
-bash scripts/install_gui_linux.sh
-bash scripts/run_gui.sh
+```powershell
+llama-server.exe -m D:\Models\Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 16384 -ngl 99
 ```
 
-Or install the project into an existing environment with `pip install -e .` and run `codeagent-gui`. The Linux installer uses distro GTK4/PyGObject packages and a virtual environment with `--system-site-packages`.
+Configure the endpoint through environment variables or the project-root `.env`:
 
-### Desktop capabilities
+```dotenv
+CODEAGENT_BASE_URL=http://127.0.0.1:8080/v1
+CODEAGENT_API_KEY=local
+CODEAGENT_MODEL=Qwen2.5-Coder-14B-Instruct
+CODEAGENT_MAX_TOKENS=8192
+CODEAGENT_REQUEST_TIMEOUT=180
+```
 
-The desktop app provides five independent role model profiles, endpoint probing, engineering task launch/status, patch preview and explicit human approval, llama.cpp server controls, streamed process logs, persisted workflow-state visualization, GPU telemetry and supported cumulative token metrics. It uses the same CodeAgent CLI and orchestration engine as terminal users.
+### Desktop workflow
 
-The Windows build is packaged as two standalone executables. The Linux GTK4 implementation remains available and unchanged. GGUF model downloads are not automated, and the llama-server process binds to loopback by default.
+- **Live token streaming:** Server-Sent Events from `/v1/chat/completions`; streamed text and fragmented tool calls are assembled into one conversation.
+- **Per-file change review:** Model `write_file` calls are intercepted and staged as proposals. The application shows a unified diff for the selected file; no proposed content is written until accepted.
+- **Accept/reject controls:** Accept or reject a selected file, or accept/reject all staged proposals. Before applying, CodeAgent re-reads the target and compares its SHA-256 snapshot so external edits are not silently overwritten. Accepted files are written atomically.
+- **IDE launch:** Open the current workspace in VS Code (`code`), IntelliJ IDEA (`idea`), Android Studio (`studio`) or Unity (`unity`) when the corresponding launcher is on PATH.
+- **Task execution:** Run a typed command through the existing Docker sandbox from the desktop task bar. Docker task execution is disabled until explicitly enabled.
+- **Repository explorer and Git status:** Browse files and refresh the working-tree status while keeping one shared local-model conversation.
+
+The GUI is deliberately single-model: the desktop does not fan tasks out to the five-role orchestration system. The existing CLI/MCP engineering lifecycle remains available separately. IDE launch buttons open the project; they do not claim to inject commands into an IDE's private terminal or control its debugger. For deeper in-IDE task/debug integration, use the authenticated IDE adapters described in [Universal IDE Control](integrations/README.md).
+
+File edits are staged by default in the desktop workflow and require explicit acceptance. Shell tasks execute in the configured Docker sandbox; Docker is not a VM security boundary.

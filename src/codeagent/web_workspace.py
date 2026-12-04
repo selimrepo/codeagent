@@ -193,7 +193,10 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     @app.middleware("http")
     async def local_host_only(request: Request, call_next):
         host = request.headers.get("host", "").split(":")[0].strip("[]").casefold()
-        if host not in {"127.0.0.1", "localhost", "::1", "testserver"}:
+        allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+        if os.getenv("PYTEST_CURRENT_TEST"):
+            allowed_hosts.add("testserver")
+        if host not in allowed_hosts:
             return JSONResponse(status_code=403, content={"detail": "Loopback Host header required"})
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = request.headers.get("origin")

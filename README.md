@@ -2,6 +2,26 @@
 
 Local-first software engineering workspace: Codex-style desktop UI, one llama.cpp model, tool-driven repository editing, Docker sandbox, Tree-sitter code intelligence, Git worktrees, MCP stdio and evidence-based evaluation.
 
+## What CodeAgent provides
+
+CodeAgent has two complementary execution modes:
+
+- **Desktop coding workspace:** a single OpenAI-compatible model for interactive coding, live streaming, staged per-file edits, diff review, session save/load, IDE launchers and Docker task execution.
+- **Autonomous engineering workspace:** five independently configured roles — Architect, Developer, Tester, Reviewer and Debugger — with separate model clients/conversations, persisted task dependencies, isolated Git worktrees, approval-gated patches, Docker test execution, regression analysis and a separately approved merge.
+
+These modes are intentionally distinct. The regular desktop chat does not silently fan a prompt out to the five-agent system; use the **Autonomous workspace** window (or the CLI) when you want the full engineering lifecycle.
+
+### Documentation map
+
+- [Installation and requirements](#requirements)
+- [Local model configuration](#local-llamacpp-five-independent-model-profiles)
+- [CLI reference and examples](#cli)
+- [MCP and IDE integration](#mcp-ide-integration)
+- [Autonomous engineering lifecycle](#autonomous-engineering-lifecycle)
+- [Autonomous workspace UI](#autonomous-workspace-ui)
+- [Desktop application](#desktop-application)
+- [Security boundaries and limitations](#security-and-honest-limitations)
+
 ## Requirements
 - Python 3.12+
 - Git
@@ -16,9 +36,25 @@ py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 ```
+
+Linux (Python 3.12+, Git and Docker must already be installed):
+```bash
+git clone https://github.com/selimrepo/codeagent.git
+cd codeagent
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+```
+
+Launch the interactive desktop after installation:
+```powershell
+codeagent-gui
+```
+On Linux, run the same `codeagent-gui` command from a graphical desktop session with Tk support installed.
+
 Build sandbox: `codeagent build-sandbox`.
 
-## Local llama.cpp: five independent model profiles (v0.5)
+## Local llama.cpp: five independent model profiles
 
 Start one or more llama.cpp servers with the OpenAI-compatible API enabled. Example single-server launch:
 
@@ -110,7 +146,7 @@ All adapters bind to loopback and require per-install bearer tokens. Read-only i
 ## Security and honest limitations
 Docker is not a VM boundary; use rootless Docker or a disposable VM for hostile repositories. Worktrees isolate task changes from the primary checkout but do not sandbox code. Network-disabled Docker execution requires dependencies to be preloaded. Tree-sitter edges are syntactic and do not resolve overloads or dynamic dispatch. Coverage and regression metrics must be supplied from actual test/baseline evidence.
 
-## Autonomous engineering lifecycle (v0.4)
+## Autonomous engineering lifecycle
 Each role has a distinct model client and fresh conversation. If role model variables are absent, they fall back to the global model. The workflow stages unified diffs and requires explicit approval before applying them in an isolated worktree. Tester and Reviewer run concurrently after patch application; failed gates route through Debugger and a corrective Developer task. Every corrective patch requires fresh approval. Worktrees are not automatically merged into the primary checkout.
 
 ```powershell

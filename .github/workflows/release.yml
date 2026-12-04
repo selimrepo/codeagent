@@ -33,7 +33,7 @@ jobs:
         with:
           name: CodeAgent-Linux-x86_64
           path: |
-            release/electron/*.AppImage
+            release/CodeAgent-Linux-x86_64.tar.gz
             release/SHA256SUMS-linux.txt
           if-no-files-found: error
           retention-days: 30
@@ -84,7 +84,7 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            release-assets/*.AppImage
+            release-assets/CodeAgent-Linux-x86_64.tar.gz
             release-assets/CodeAgent-Windows-x86_64.exe
             release-assets/SHA256SUMS-linux.txt
             release-assets/SHA256SUMS-windows.txt

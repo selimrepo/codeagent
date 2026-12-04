@@ -1036,7 +1036,8 @@ class CodexDesktop(tk.Tk):
                         messagebox.showerror(f"{action.title()} failed", value, parent=win)
                     elif kind == "finished":
                         set_busy(False)
-                        refresh_all()
+                        if action != "refresh":
+                            refresh_all()
             except queue.Empty:
                 pass
             win.after(100, poll)

@@ -34,3 +34,36 @@ def test_terminal_is_opt_in(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("CODEAGENT_WEB_ENABLE_TERMINAL", raising=False)
     client = TestClient(create_app(tmp_path))
     assert client.post("/api/terminal", json={"command": "python --version"}).status_code == 403
+
+
+
+def test_conversations_survive_app_restart(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+    created = client.post("/api/conversations", json={"title": "Persistent"}).json()
+    second_client = TestClient(create_app(tmp_path))
+    rows = second_client.get("/api/conversations").json()
+    assert any(row["id"] == created["id"] and row["title"] == "Persistent" for row in rows)
+
+
+def test_patch_hunk_parser_keeps_file_headers_and_separate_hunks():
+    from codeagent.web_workspace import _patch_sections
+
+    diff = (
+        "diff --git a/src/a.py b/src/a.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/src/a.py\n"
+        "+++ b/src/a.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " a\n"
+        "-b\n"
+        "+B\n"
+        "@@ -10,2 +10,2 @@\n"
+        " x\n"
+        "-y\n"
+        "+Y\n"
+    )
+    sections = _patch_sections(diff)
+    assert len(sections) == 1
+    assert sections[0]["path"] == "src/a.py"
+    assert len(sections[0]["hunks"]) == 2
+    assert sections[0]["hunks"][1].startswith("@@ -10,2 +10,2 @@")

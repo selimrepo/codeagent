@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import * as http from "node:http";
 import * as crypto from "node:crypto";
+import * as path from "node:path";
 
 const MAX_BODY = 64 * 1024;
 const PORT = 47832;
@@ -73,6 +74,35 @@ async function execute(command: string, args: any): Promise<unknown> {
     case "vscode.debug.stop":
       if (args?.approved !== true) throw new Error("Debug stop requires approved=true");
       return { stopped: await vscode.debug.stopDebugging() };
+    case "vscode.debug.breakpoints.list":
+      return vscode.debug.breakpoints.map(bp => ({
+        enabled: bp.enabled,
+        verified: bp instanceof vscode.SourceBreakpoint ? bp.location.uri.fsPath : null,
+        line: bp instanceof vscode.SourceBreakpoint ? bp.location.range.start.line + 1 : null,
+        column: bp instanceof vscode.SourceBreakpoint ? bp.location.range.start.character + 1 : null,
+        condition: bp instanceof vscode.SourceBreakpoint ? bp.condition ?? null : null
+      }));
+    case "vscode.debug.breakpoints.add": {
+      if (args?.approved !== true) throw new Error("Breakpoint changes require approved=true");
+      if (typeof args?.file !== "string" || !Number.isInteger(args?.line) || args.line < 1) throw new Error("A workspace file and 1-based line are required");
+      const uri = vscode.Uri.file(path.resolve(args.file));
+      const folder = vscode.workspace.getWorkspaceFolder(uri);
+      if (!folder || path.relative(folder.uri.fsPath, uri.fsPath).startsWith("..")) throw new Error("Breakpoint file must be inside an open workspace");
+      const column = Number.isInteger(args.column) && args.column > 0 ? args.column : 1;
+      const breakpoint = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(args.line - 1, column - 1)), args.enabled !== false,
+        typeof args.condition === "string" ? args.condition.slice(0, 1000) : undefined);
+      vscode.debug.addBreakpoints([breakpoint]);
+      return { added: true, file: uri.fsPath, line: args.line, column };
+    }
+    case "vscode.debug.breakpoints.remove": {
+      if (args?.approved !== true) throw new Error("Breakpoint changes require approved=true");
+      if (typeof args?.file !== "string" || !Number.isInteger(args?.line) || args.line < 1) throw new Error("A workspace file and 1-based line are required");
+      const target = path.resolve(args.file);
+      const matches = vscode.debug.breakpoints.filter(bp => bp instanceof vscode.SourceBreakpoint &&
+        bp.location.uri.fsPath === target && bp.location.range.start.line + 1 === args.line);
+      vscode.debug.removeBreakpoints(matches);
+      return { removed: matches.length, file: target, line: args.line };
+    }
     case "vscode.editor.active":
       return { file: vscode.window.activeTextEditor?.document.uri.fsPath ?? null,
         language: vscode.window.activeTextEditor?.document.languageId ?? null,
@@ -108,7 +138,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     if (!authorized(req)) { send(res, 401, { ok: false, error: "Unauthorized" }); return; }
     if (req.method === "GET" && req.url === "/v1/health") {
-      send(res, 200, { ok: true, adapter: "vscode", version: "1.0.0", capabilities: ["workspace", "diagnostics", "tasks", "debug", "editor"] }); return;
+      send(res, 200, { ok: true, adapter: "vscode", version: "1.0.0", capabilities: ["workspace", "diagnostics", "tasks", "debug", "breakpoints", "editor"] }); return;
     }
     if (req.method !== "POST" || req.url !== "/v1/command") { send(res, 404, { ok: false, error: "Not found" }); return; }
     let request: any;

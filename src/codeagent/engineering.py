@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from .config import Settings
 from .evaluation import EvaluationEngine
 from .llm import ChatClient
@@ -29,8 +29,9 @@ ROLE_PROMPTS = {
 class EngineeringPipeline:
     """Runs five role-isolated models with per-role profiles and endpoint admission control."""
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, event_callback: Callable[[str, dict[str, Any]], Any] | None = None):
         self.settings = settings
+        self.event_callback = event_callback
         self.root = settings.resolved_workspace()
         self.state_dir = self.root / ".codeagent" / "engineering"
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -52,6 +53,13 @@ class EngineeringPipeline:
                 profile.base_url, profile.api_key, profile.model, profile.timeout,
                 temperature=profile.temperature, max_tokens=profile.max_tokens,
                 top_p=profile.top_p, semaphore=limiter, global_semaphore=global_limit)
+
+    async def _emit_event(self, kind: str, payload: dict[str, Any]) -> None:
+        if self.event_callback is None:
+            return
+        result = self.event_callback(kind, payload)
+        if asyncio.iscoroutine(result):
+            await result
 
     async def close(self) -> None:
         await asyncio.gather(*(client.close() for client in self.clients.values()))
@@ -121,8 +129,10 @@ class EngineeringPipeline:
             {"role": "user", "content": prompt},
         ]
         for _ in range(8):
+            await self._emit_event("agent.model.request", {"role": role, "model": self.profiles[role].model, "prompt_chars": len(messages[-1].get("content", ""))})
             response = await self.clients[role].complete(messages, specs)
             calls = response.get("tool_calls") or []
+            await self._emit_event("agent.model.response", {"role": role, "model": self.profiles[role].model, "content_chars": len(response.get("content") or ""), "tool_calls": len(calls)})
             if not calls:
                 return (response.get("content") or "").strip()
             messages.append(response)
@@ -132,10 +142,12 @@ class EngineeringPipeline:
                 raw = fn.get("arguments", "{}")
                 if not isinstance(raw, str):
                     raw = json.dumps(raw)
+                await self._emit_event("agent.tool.started", {"role": role, "tool": name})
                 try:
                     output = self.tools.execute(name, raw)
                 except Exception as exc:
                     output = f"TOOL_ERROR: {type(exc).__name__}: {exc}"
+                await self._emit_event("agent.tool.completed", {"role": role, "tool": name, "output_chars": len(output), "failed": output.startswith("TOOL_ERROR:")})
                 messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
                                  "name": name, "content": output[:16000]})
         return "Role step limit reached. Evidence gathered:\n" + (messages[-1].get("content") or "")

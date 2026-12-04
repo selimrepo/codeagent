@@ -286,10 +286,14 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
     with connect() as db:
         for row in db.execute("SELECT * FROM jobs ORDER BY created").fetchall():
+            restored_status = "interrupted" if row["status"] in {"queued", "running"} else row["status"]
             app.state.jobs[row["id"]] = {"id": row["id"], "mode": row["mode"], "task": row["task"],
-                "status": row["status"], "created": row["created"],
+                "status": restored_status, "created": row["created"],
                 "result": json.loads(row["result"]) if row["result"] else None,
-                "error": row["error"], "events": []}
+                "error": row["error"] or ("Server restarted during execution" if restored_status == "interrupted" else None), "events": []}
+            if restored_status != row["status"]:
+                db.execute("UPDATE jobs SET status=?,updated=?,error=? WHERE id=?",
+                    (restored_status, time.time(), "Server restarted during execution", row["id"]))
 
     def persist_job(job: dict[str, Any]):
         with connect() as db:
@@ -402,6 +406,8 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
     @app.post("/api/agents")
     async def start_agent(body: AgentRequest):
+        if sum(job["status"] in {"queued", "running"} for job in app.state.jobs.values()) >= 2:
+            raise HTTPException(429, "At most two agent jobs may run concurrently")
         jid = uuid.uuid4().hex
         job = {"id": jid, "mode": body.mode, "task": body.task, "status": "queued",
                "created": time.time(), "events": [], "result": None, "error": None}
@@ -449,6 +455,11 @@ def create_app(workspace: Path | None = None) -> FastAPI:
                 job["result"] = result
                 job["status"] = "awaiting_approval" if body.mode == "five-agent" else "succeeded"
                 await emit("job.completed", {"status": job["status"], "result": result})
+            except asyncio.CancelledError:
+                job["status"] = "cancelled"
+                job["error"] = "Cancelled by operator"
+                await emit("job.cancelled", {"reason": job["error"]})
+                raise
             except Exception as exc:
                 job["status"] = "failed"
                 job["error"] = f"{type(exc).__name__}: {exc}"
@@ -456,6 +467,19 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
         app.state.tasks[jid] = asyncio.create_task(run_job())
         return {"id": jid, "status": "queued"}
+
+    @app.post("/api/agents/{jid}/cancel")
+    async def cancel_agent(jid: str):
+        job = app.state.jobs.get(jid)
+        if not job:
+            raise HTTPException(404, "Job not found")
+        task = app.state.tasks.get(jid)
+        if task is None or task.done():
+            raise HTTPException(409, "Job is no longer running")
+        task.cancel()
+        job["status"] = "cancelling"
+        persist_job(job)
+        return {"id": jid, "status": "cancelling"}
 
     @app.get("/api/agent-graph")
     async def agent_graph():

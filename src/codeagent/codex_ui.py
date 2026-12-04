@@ -861,16 +861,19 @@ class CodexDesktop(tk.Tk):
                 return
             command = test_entry.get().strip()
             task = task_entry.get("1.0", "end").strip()
+            write_allowed = allow_write.get()
+            shell_allowed = allow_shell.get()
+            iteration_count = int(iterations.get())
             if action in {"baseline", "run", "resume"} and not command:
                 messagebox.showwarning("Test command required", "Enter the test command to run.", parent=win)
                 return
             if action == "run" and not task:
                 messagebox.showwarning("Task required", "Describe the coding task.", parent=win)
                 return
-            if action in {"baseline", "run", "resume"} and not allow_shell.get():
+            if action in {"baseline", "run", "resume"} and not shell_allowed:
                 messagebox.showwarning("Permission required", "Enable Docker test execution for this operation.", parent=win)
                 return
-            if action in {"run", "resume"} and not allow_write.get():
+            if action in {"run", "resume"} and not write_allowed:
                 messagebox.showwarning("Permission required", "Enable source patch application. Patch still requires the separate approval button.", parent=win)
                 return
 
@@ -878,8 +881,8 @@ class CodexDesktop(tk.Tk):
                 from .autonomous_workspace import AutonomousWorkspace
                 from .engineering import EngineeringPipeline
                 from .config import Settings as RuntimeSettings
-                settings = RuntimeSettings(workspace=self.workspace, allow_write=allow_write.get(),
-                                           allow_shell=allow_shell.get(),
+                settings = RuntimeSettings(workspace=self.workspace, allow_write=write_allowed,
+                                           allow_shell=shell_allowed,
                                            sandbox_image=self.settings.sandbox_image,
                                            sandbox_memory=self.settings.sandbox_memory,
                                            sandbox_cpus=self.settings.sandbox_cpus,
@@ -891,7 +894,7 @@ class CodexDesktop(tk.Tk):
                         pipeline = EngineeringPipeline(settings)
                         try:
                             return await pipeline.run(task, test_command=command,
-                                                      max_iterations=int(iterations.get()))
+                                                      max_iterations=iteration_count)
                         finally:
                             await pipeline.close()
                     return {"run": asyncio.run(run_pipeline())}

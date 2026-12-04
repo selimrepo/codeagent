@@ -18,4 +18,5 @@ npm install --no-audit --no-fund
 npm run dist:linux
 find release/electron -maxdepth 1 -type f -name "*.AppImage" -print -quit | grep -q .
 mkdir -p release
-sha256sum release/electron/CodeAgent-x86_64.AppImage > release/SHA256SUMS-linux.txt
+APPIMAGE="$(find release/electron -maxdepth 1 -type f -name "*.AppImage" -print -quit)"
+sha256sum "$APPIMAGE" > release/SHA256SUMS-linux.txt

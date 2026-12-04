@@ -242,6 +242,9 @@ class CodexDesktop(tk.Tk):
             if any(not isinstance(m, dict) or m.get("role") not in {"system", "user", "assistant", "tool"} for m in messages):
                 raise ValueError("Session contains an invalid message")
             workspace = Path(payload.get("workspace", self.workspace)).expanduser().resolve()
+            if workspace != self.workspace and not messagebox.askyesno(
+                    "Change workspace", f"Load this session's workspace?\n{workspace}"):
+                return
             if not workspace.is_dir():
                 raise ValueError(f"Session workspace does not exist: {workspace}")
             self.workspace = workspace
@@ -249,7 +252,16 @@ class CodexDesktop(tk.Tk):
             self.path_label.configure(text=str(workspace))
             self.messages = messages
             proposals = payload.get("pending_proposals", {})
-            self.proposals = proposals if isinstance(proposals, dict) else {}
+            if not isinstance(proposals, dict):
+                raise ValueError("Session proposals must be an object")
+            for relpath, proposal in proposals.items():
+                if (not isinstance(relpath, str) or not isinstance(proposal, dict)
+                        or not isinstance(proposal.get("content"), str)
+                        or not isinstance(proposal.get("original"), str)
+                        or not isinstance(proposal.get("exists"), bool)
+                        or (proposal.get("digest") is not None and not isinstance(proposal.get("digest"), str))):
+                    raise ValueError("Session contains an invalid pending file proposal")
+            self.proposals = proposals
             self.chat.configure(state="normal")
             self.chat.delete("1.0", "end")
             for item in messages[1:]:
@@ -642,6 +654,9 @@ class CodexDesktop(tk.Tk):
                         self.events.put(("answer_done", None))
                     break
                 for call in calls:
+                    if self.cancel_event.is_set():
+                        self.events.put(("answer", "Generation stopped; remaining tool calls were skipped."))
+                        break
                     fn = call.get("function", {})
                     name, args = fn.get("name", ""), fn.get("arguments", "{}")
                     self.events.put(("tool", f"{name}({args[:400]})"))

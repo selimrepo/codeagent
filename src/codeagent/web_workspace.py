@@ -157,7 +157,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     state_dir = root / ".codeagent" / "web"
     state_dir.mkdir(parents=True, exist_ok=True)
     db_path = state_dir / "workspace.sqlite3"
-    app = FastAPI(title="CodeAgent Workspace", version="0.6.0", docs_url="/api/docs")
+    app = FastAPI(title="CodeAgent Workspace", version="0.7.0", docs_url="/api/docs")
     web_dir = Path(__file__).parent / "web"
     monaco_dir = web_dir / "vendor" / "monaco"
     app.mount("/vendor/monaco", StaticFiles(directory=monaco_dir, check_dir=False), name="monaco")
@@ -228,7 +228,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
     @app.get("/api/health")
     async def health():
-        return {"status": "ok", "workspace": str(root), "version": "0.6.0",
+        return {"status": "ok", "workspace": str(root), "version": "0.7.0",
                 "editor": {"name": "Monaco", "version": (monaco_dir / "VERSION").read_text(encoding="utf-8").strip() if (monaco_dir / "VERSION").is_file() else None,
                            "offline_ready": (monaco_dir / "vs" / "loader.js").is_file()}}
 

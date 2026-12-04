@@ -108,3 +108,10 @@ def test_patch_hunk_selection_persists_only_accepted_hunks(tmp_path: Path):
     assert "@@ -10,2 +10,2 @@" in updated["diff"]
     assert "@@ -1,2 +1,2 @@" not in updated["diff"]
     assert updated["selected_hunks"] == [0]
+
+
+
+def test_workspace_rejects_non_loopback_host_header(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+    response = client.get("/api/health", headers={"host": "attacker.example"})
+    assert response.status_code == 403

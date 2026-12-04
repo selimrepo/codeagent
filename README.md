@@ -279,6 +279,11 @@ Install the web extra and launch the local browser workspace:
 pip install -e ".[web]"
 $env:CODEAGENT_BASE_URL = "http://127.0.0.1:8080/v1"
 $env:CODEAGENT_MODEL = "your-llama-server-model"
+# Enable writes only when you want the editor and five-agent patch workflow to modify files.
+$env:CODEAGENT_ALLOW_WRITE = "true"
+# Optional: enable the Docker-only terminal after installing Docker and the sandbox image.
+$env:CODEAGENT_ALLOW_SHELL = "true"
+$env:CODEAGENT_WEB_ENABLE_TERMINAL = "true"
 codeagent-web --workspace D:\Projects\MyProject
 ```
 
@@ -286,8 +291,7 @@ Open `http://127.0.0.1:8765`. The web workspace adds a Monaco editor, file tabs,
 project-scoped SQLite conversations, single-model and five-agent task modes,
 agent job history, test/terminal output, patch approval queue and live llama.cpp /
 NVIDIA telemetry. Conversations are stored in `.codeagent/web/workspace.sqlite3`.
-Monaco is loaded from a pinned CDN release; the editor falls back with an error message
-when the CDN is unavailable.
+Monaco is loaded from a pinned CDN release; internet access is therefore needed for the editor bundle on first load. The model endpoint and workspace operations remain local. The editor falls back with an error message when the CDN is unavailable.
 
 ### Web security and operational controls
 

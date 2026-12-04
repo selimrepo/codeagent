@@ -25,8 +25,10 @@ def test_workspace_api_conversations_and_file_conflict(tmp_path: Path, monkeypat
 
 def test_workspace_blocks_escape_and_sensitive_files(tmp_path: Path):
     (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
+    (tmp_path / ".env.local").write_text("SECRET=2", encoding="utf-8")
     client = TestClient(create_app(tmp_path))
     assert client.get("/api/file", params={"path": ".env"}).status_code == 403
+    assert client.get("/api/file", params={"path": ".env.local"}).status_code == 403
     assert client.get("/api/file", params={"path": "../outside"}).status_code == 403
 
 

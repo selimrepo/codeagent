@@ -192,6 +192,19 @@ CODEAGENT_REQUEST_TIMEOUT=180
 - **Task execution:** Run a typed command through the existing Docker sandbox from the desktop task bar. Docker task execution is disabled until explicitly enabled.
 - **Repository explorer and Git status:** Browse files and refresh the working-tree status while keeping one shared local-model conversation.
 
+### Autonomous workspace UI
+
+Open the **Autonomous workspace** button in the desktop header. The window exposes the complete CLI engineering flow without requiring a terminal:
+
+1. Enter the test command and enable **Allow Docker test execution**, then choose **Capture test baseline**. The result displays the baseline commit and test exit status.
+2. Describe the task, enable **Allow source patch application** and Docker test execution, then choose **Plan & generate patch**. The Architect plan, run ID, isolated worktree ID and staged unified diff appear in the Plan & Run tab.
+3. Inspect the staged diff. **Approve patch + test/review** is a separate operator action; it applies the staged patch in the task worktree and starts the Tester/Reviewer loop. Corrective patches return to the same approval stage.
+4. Open **Dependency DAG** to inspect persisted role tasks, their status and dependency IDs.
+5. Open **Worktrees · Regression · Merge**, select the candidate worktree and choose **Run regression analysis**. The report is written to the plan/evidence view and activity log.
+6. Only after reviewing the report and candidate diff, choose **Approve & merge into current branch** and confirm the second approval dialog.
+
+The UI also supports resuming a saved run: paste its run ID into the Run ID field and choose **Load run**, then approve the pending patch or inspect its status. The window refreshes the DAG and worktree inventory after operations. Long-running model and Docker work is executed off the Tk event loop. Baseline, test, patch-application and merge permissions are separate visible gates; the merge operation is never triggered by patch approval.
+
 ### Advanced desktop controls
 
 - **Stop generation:** Cancel an active SSE response and prevent additional tool cycles. Text received before cancellation remains in the conversation.

@@ -566,7 +566,7 @@ class CodexDesktop(tk.Tk):
                 self.workspace, self.context_files,
                 max_files=8, max_file_bytes=min(self.settings.max_file_bytes, 200_000),
                 max_total_chars=120_000)
-        except (OSError, UnicodeError, ValueError) as exc:
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
             messagebox.showerror("Context could not be attached", str(exc))
             return
         self.prompt.delete("1.0", "end")

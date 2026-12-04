@@ -20,7 +20,8 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .config import Settings
@@ -156,7 +157,10 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     state_dir = root / ".codeagent" / "web"
     state_dir.mkdir(parents=True, exist_ok=True)
     db_path = state_dir / "workspace.sqlite3"
-    app = FastAPI(title="CodeAgent Workspace", version="0.5.0", docs_url="/api/docs")
+    app = FastAPI(title="CodeAgent Workspace", version="0.6.0", docs_url="/api/docs")
+    web_dir = Path(__file__).parent / "web"
+    monaco_dir = web_dir / "vendor" / "monaco"
+    app.mount("/vendor/monaco", StaticFiles(directory=monaco_dir, check_dir=False), name="monaco")
     app.state.root = root
     app.state.settings = settings
     app.state.jobs: dict[str, dict[str, Any]] = {}
@@ -214,11 +218,19 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
     @app.get("/")
     async def index():
-        return FileResponse(Path(__file__).parent / "web" / "index.html")
+        loader = monaco_dir / "vs" / "loader.js"
+        if not loader.is_file():
+            return HTMLResponse(
+                "<h1>Monaco assets are not installed</h1><p>Run <code>python scripts/vendor_monaco.py</code> once, then restart CodeAgent. The application requires no network after vendoring.</p>",
+                status_code=503,
+            )
+        return FileResponse(web_dir / "index.html")
 
     @app.get("/api/health")
     async def health():
-        return {"status": "ok", "workspace": str(root), "version": "0.5.0"}
+        return {"status": "ok", "workspace": str(root), "version": "0.6.0",
+                "editor": {"name": "Monaco", "version": (monaco_dir / "VERSION").read_text(encoding="utf-8").strip() if (monaco_dir / "VERSION").is_file() else None,
+                           "offline_ready": (monaco_dir / "vs" / "loader.js").is_file()}}
 
     @app.get("/api/tree")
     async def tree(path: str = ""):

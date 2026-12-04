@@ -81,6 +81,12 @@ class PatchDecision(BaseModel):
     approved: bool = False
 
 
+class IDECommand(BaseModel):
+    ide: str = Field(pattern="^(unity|vscode|jetbrains)$")
+    command: str = Field(min_length=1, max_length=100)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 def create_app(workspace: Path | None = None) -> FastAPI:
     settings = Settings()
     root = (workspace or settings.resolved_workspace()).expanduser().resolve()
@@ -365,6 +371,25 @@ def create_app(workspace: Path | None = None) -> FastAPI:
                                 (jid, after)).fetchall()
         return {"job": {k: v for k, v in job.items() if k != "events"},
                 "events": [{"id": r["id"], "kind": r["kind"], "payload": json.loads(r["payload"]), "created": r["created"]} for r in events]}
+
+    @app.get("/api/ide/{ide}/health")
+    async def ide_health(ide: str):
+        from .ide_control import IDEControlClient, IDEControlError
+        try:
+            return await IDEControlClient().health(ide)
+        except (ValueError, IDEControlError) as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    @app.post("/api/ide/command")
+    async def ide_command(body: IDECommand):
+        from .ide_control import IDEControlClient, IDEControlError
+        try:
+            return {"result": await IDEControlClient().execute(
+                body.ide, body.command, body.arguments, allow_mutations=settings.allow_write)}
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except (ValueError, IDEControlError) as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     @app.get("/api/metrics")
     async def metrics():

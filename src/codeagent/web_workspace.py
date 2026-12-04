@@ -11,9 +11,7 @@ import hashlib
 from contextlib import contextmanager
 import json
 import os
-import shlex
 import sqlite3
-import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -31,11 +29,6 @@ from .safety import PolicyError
 
 MAX_BODY = 2_000_000
 MAX_OUTPUT = 200_000
-TERMINAL_ALLOWLIST = {
-    "pytest", "python", "python3", "py", "ruff", "mypy", "git", "npm", "pnpm",
-    "yarn", "node", "cargo", "rustc", "go", "dotnet", "gradle", "gradlew",
-    "cmake", "ctest", "make", "javac", "java",
-}
 SENSITIVE_PARTS = {".git", ".codeagent", ".ssh", ".aws", ".azure"}
 SENSITIVE_NAMES = {".env", ".npmrc", ".pypirc", "credentials", "credentials.json"}
 
@@ -258,33 +251,30 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
     @app.post("/api/terminal")
     async def terminal(body: TerminalRequest):
-        if os.getenv("CODEAGENT_WEB_ENABLE_TERMINAL", "").casefold() != "true":
-            raise HTTPException(403, "Terminal disabled; set CODEAGENT_WEB_ENABLE_TERMINAL=true")
-        try:
-            argv = shlex.split(body.command, posix=os.name != "nt")
-        except ValueError as exc:
-            raise HTTPException(400, f"Invalid command: {exc}") from exc
-        if not argv or Path(argv[0]).name.casefold() not in TERMINAL_ALLOWLIST:
-            raise HTTPException(403, "Command is not in the terminal allowlist")
-        cwd = _safe_path(root, ".")
+        if os.getenv("CODEAGENT_WEB_ENABLE_TERMINAL", "").casefold() != "true" or not settings.allow_shell:
+            raise HTTPException(403, "Sandbox terminal disabled; set CODEAGENT_WEB_ENABLE_TERMINAL=true and CODEAGENT_ALLOW_SHELL=true")
+        from .sandbox import DockerSandbox, SandboxLimits
         started = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(*argv, cwd=cwd,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-                env={**os.environ, "PYTHONUNBUFFERED": "1"})
+            sandbox = DockerSandbox(root, SandboxLimits(
+                image=settings.sandbox_image, memory=settings.sandbox_memory,
+                cpus=settings.sandbox_cpus, timeout=min(body.timeout, settings.sandbox_timeout)))
+            output = await asyncio.to_thread(sandbox.run, body.command, timeout=body.timeout)
+            first, _, details = output.partition("\n")
             try:
-                output, _ = await asyncio.wait_for(proc.communicate(), timeout=body.timeout)
-                timed_out = False
-            except asyncio.TimeoutError:
-                proc.kill()
-                output, _ = await proc.communicate()
-                timed_out = True
-            text = output[:MAX_OUTPUT].decode("utf-8", errors="replace")
-            return {"command": argv, "exit_code": proc.returncode, "timed_out": timed_out,
+                exit_code = int(first.split("=", 1)[1])
+            except (IndexError, ValueError):
+                exit_code = -1
+            return {"command": body.command, "exit_code": exit_code, "timed_out": False,
                     "duration_seconds": round(time.monotonic()-started, 3),
-                    "output": text, "truncated": len(output) > MAX_OUTPUT}
-        except OSError as exc:
-            raise HTTPException(500, f"Could not launch command: {exc}") from exc
+                    "output": details[-MAX_OUTPUT:], "truncated": len(details) > MAX_OUTPUT,
+                    "sandbox": "docker"}
+        except (ValueError, PolicyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except TimeoutError as exc:
+            raise HTTPException(408, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
 
     @app.post("/api/agents")
     async def start_agent(body: AgentRequest):
@@ -406,7 +396,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
         from .engineering import EngineeringPipeline
         pipeline = EngineeringPipeline(settings)
         try:
-            result = pipeline.resume(run_id, approve_patch=True)
+            result = await pipeline.resume(run_id, approve_patch=True)
             return result
         except Exception as exc:
             raise HTTPException(409, f"Patch approval failed: {type(exc).__name__}: {exc}") from exc

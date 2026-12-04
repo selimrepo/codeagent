@@ -25,7 +25,6 @@ from pydantic import BaseModel, Field
 
 from .config import Settings
 from .llm import ChatClient
-from .patch_engine import PatchEngine
 from .safety import PolicyError
 
 MAX_BODY = 2_000_000
@@ -77,6 +76,12 @@ class MessageCreate(BaseModel):
 class FileWrite(BaseModel):
     content: str = Field(max_length=1_000_000)
     expected_sha256: str = Field(min_length=64, max_length=64)
+
+
+class EditRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=1_000)
+    instruction: str = Field(min_length=3, max_length=10_000)
+    selection: str = Field(default="", max_length=50_000)
 
 
 class TerminalRequest(BaseModel):
@@ -327,6 +332,47 @@ def create_app(workspace: Path | None = None) -> FastAPI:
         finally:
             await client.close()
 
+    @app.post("/api/edit")
+    async def ai_edit(body: EditRequest):
+        try:
+            target = _safe_path(root, body.path)
+            if not target.is_file() or target.stat().st_size > settings.max_file_bytes:
+                raise HTTPException(400, "File is missing or exceeds configured size limit")
+            original_bytes = target.read_bytes()
+            original = original_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(415, "AI editing supports UTF-8 text files only") from exc
+        except (ValueError, PermissionError) as exc:
+            raise HTTPException(403, str(exc)) from exc
+        client = ChatClient(settings.base_url, settings.api_key, settings.model, settings.request_timeout,
+                            temperature=0.1, max_tokens=settings.max_tokens, top_p=settings.top_p)
+        scope = ("Edit only the selected region. Return the complete replacement text for that region, with no markdown fences."
+                 if body.selection else "Return the complete replacement contents of the file, with no markdown fences.")
+        prompt = (f"Instruction: {body.instruction}\nFile: {body.path}\n{scope}\n"
+                  f"Selected region:\n{body.selection}\n\nCurrent file:\n{original}")
+        try:
+            response = await client.complete([
+                {"role": "system", "content": "You are a precise code editor. Preserve unrelated code and formatting. Output only the requested replacement text."},
+                {"role": "user", "content": prompt}], [])
+            proposed = (response.get("content") or "").strip()
+            if not proposed:
+                raise HTTPException(502, "Model returned an empty edit proposal")
+            if body.selection:
+                if original.count(body.selection) != 1:
+                    raise HTTPException(409, "Selected text is not unique in the current file; refresh the selection")
+                updated = original.replace(body.selection, proposed, 1)
+            else:
+                updated = proposed
+            if len(updated.encode("utf-8")) > settings.max_file_bytes:
+                raise HTTPException(413, "Proposed file exceeds configured size limit")
+            import difflib
+            diff = "".join(difflib.unified_diff(original.splitlines(keepends=True),
+                updated.splitlines(keepends=True), fromfile="current/"+body.path, tofile="proposed/"+body.path))
+            return {"path": body.path, "original_sha256": _hash(original_bytes),
+                    "proposal": updated, "diff": diff, "changed": updated != original}
+        finally:
+            await client.close()
+
     @app.post("/api/terminal")
     async def terminal(body: TerminalRequest):
         if os.getenv("CODEAGENT_WEB_ENABLE_TERMINAL", "").casefold() != "true" or not settings.allow_shell:
@@ -337,7 +383,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             sandbox = DockerSandbox(root, SandboxLimits(
                 image=settings.sandbox_image, memory=settings.sandbox_memory,
                 cpus=settings.sandbox_cpus, timeout=min(body.timeout, settings.sandbox_timeout)))
-            output = await asyncio.to_thread(sandbox.run, body.command, timeout=body.timeout)
+            output = await asyncio.to_thread(sandbox.run, body.command, timeout=min(body.timeout, settings.sandbox_timeout))
             first, _, details = output.partition("\n")
             try:
                 exit_code = int(first.split("=", 1)[1])

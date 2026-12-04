@@ -21,6 +21,7 @@ from .config import Settings
 from .ide_control import IDEControlClient
 from .safety import resolve_workspace_path
 from .tools import build_registry
+from .context import build_context_block
 
 SYSTEM_PROMPT = """You are CodeAgent, a senior software engineer using one local model.
 Inspect before editing. For every file modification call write_file with the COMPLETE
@@ -49,8 +50,10 @@ class CodexDesktop(tk.Tk):
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.proposals: dict[str, dict] = {}
         self.selected_proposal: str | None = None
+        self.context_files: list[str] = []
         self._style()
         self._layout()
+        self._bind_shortcuts()
         self.refresh_files()
         self.refresh_diff()
         self.after(60, self._drain)
@@ -148,6 +151,12 @@ class CodexDesktop(tk.Tk):
         self.send_button.pack(side="right")
         self.cancel_button = ttk.Button(permissions, text="Stop ■", command=self.cancel_generation, state="disabled")
         self.cancel_button.pack(side="right", padx=6)
+        context_bar = ttk.Frame(composer)
+        context_bar.pack(fill="x", pady=(0, 5))
+        self.context_label = ttk.Label(context_bar, text="Context · no files attached", style="Muted.TLabel")
+        self.context_label.pack(side="left")
+        ttk.Button(context_bar, text="＋ Attach files", command=self.attach_context_files).pack(side="right", padx=3)
+        ttk.Button(context_bar, text="Clear context", command=self.clear_context_files).pack(side="right", padx=3)
         self.prompt = tk.Text(composer, height=4, bg="#22252c", fg="#f2f3f5",
                               insertbackground="white", relief="flat", wrap="word",
                               padx=11, pady=9, font=("Segoe UI", 10))
@@ -219,7 +228,7 @@ class CodexDesktop(tk.Tk):
             return
         payload = {"format": "codeagent-session", "version": 1, "workspace": str(self.workspace),
                    "model": self.settings.model, "messages": self.messages,
-                   "pending_proposals": self.proposals}
+                   "pending_proposals": self.proposals, "context_files": self.context_files}
         try:
             Path(path).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             self.status.configure(text=f"SESSION SAVED · {Path(path).name}")
@@ -263,6 +272,12 @@ class CodexDesktop(tk.Tk):
                         or not isinstance(proposal.get("exists"), bool)
                         or (proposal.get("digest") is not None and not isinstance(proposal.get("digest"), str))):
                     raise ValueError("Session contains an invalid pending file proposal")
+            context_files = payload.get("context_files", [])
+            if (not isinstance(context_files, list)
+                    or any(not isinstance(item, str) for item in context_files)):
+                raise ValueError("Session context_files must be a list of workspace-relative paths")
+            self.context_files = context_files
+            self._update_context_label()
             self.proposals = proposals
             self.chat.configure(state="normal")
             self.chat.delete("1.0", "end")
@@ -293,6 +308,8 @@ class CodexDesktop(tk.Tk):
         if selected:
             self.workspace = Path(selected).resolve()
             self.settings.workspace = self.workspace
+            self.context_files.clear()
+            self._update_context_label()
             self.path_label.configure(text=str(self.workspace))
             self.new_chat()
             self.refresh_files()
@@ -543,8 +560,20 @@ class CodexDesktop(tk.Tk):
         if not prompt:
             return
         self.prompt.delete("1.0", "end")
-        self._append("You", prompt, "user")
-        self.messages.append({"role": "user", "content": prompt})
+        try:
+            context = build_context_block(
+                self.workspace, self.context_files,
+                max_files=8, max_file_bytes=min(self.settings.max_file_bytes, 200_000),
+                max_total_chars=120_000)
+        except (OSError, UnicodeError, ValueError) as exc:
+            messagebox.showerror("Context could not be attached", str(exc))
+            return
+        message_content = prompt + (f"\n\n{context}" if context else "")
+        visible_prompt = prompt
+        if self.context_files:
+            visible_prompt += "\n\n[Attached context: " + ", ".join(self.context_files) + "]"
+        self._append("You", visible_prompt, "user")
+        self.messages.append({"role": "user", "content": message_content})
         self.busy = True
         self.cancel_event.clear()
         self.turn_started = time.monotonic()
@@ -715,6 +744,108 @@ class CodexDesktop(tk.Tk):
             pass
         self.after(60, self._drain)
 
+
+    def _bind_shortcuts(self) -> None:
+        self.bind_all("<Control-Shift-P>", lambda _event: self.open_command_palette())
+        self.bind_all("<Control-l>", lambda _event: self.prompt.focus_set())
+        self.bind_all("<Control-n>", lambda _event: self.new_chat())
+        self.bind_all("<Control-s>", lambda _event: self.save_session())
+        self.bind_all("<Control-o>", lambda _event: self.choose_workspace())
+        self.bind_all("<Control-Shift-R>", lambda _event: (self.refresh_files(), self.refresh_diff()))
+        self.bind_all("<Escape>", lambda _event: self.cancel_generation() if self.busy else None)
+
+    def _update_context_label(self) -> None:
+        count = len(self.context_files)
+        names = ", ".join(Path(item).name for item in self.context_files[:3])
+        suffix = f" · {names}" if names else ""
+        if count > 3:
+            suffix += f" · +{count - 3} more"
+        self.context_label.configure(text=f"Context · {count} file(s){suffix}" if count else "Context · no files attached")
+
+    def attach_context_files(self) -> None:
+        selected = filedialog.askopenfilenames(
+            parent=self, initialdir=str(self.workspace), title="Attach project files as model context",
+            filetypes=[("Text and source files", "*.py *.js *.jsx *.ts *.tsx *.java *.kt *.rs *.cpp *.h *.cs *.go *.rb *.php *.swift *.scala *.md *.txt *.json *.yaml *.yml *.toml *.xml *.sql *.sh *.ps1 *.html *.css"), ("All files", "*")])
+        if not selected:
+            return
+        added = 0
+        for raw_path in selected:
+            try:
+                resolved = Path(raw_path).resolve()
+                relative = resolved.relative_to(self.workspace).as_posix()
+                if relative not in self.context_files:
+                    self.context_files.append(relative)
+                    added += 1
+            except ValueError:
+                messagebox.showwarning("Outside workspace", f"Only files inside the active project can be attached:\n{raw_path}", parent=self)
+        if len(self.context_files) > 8:
+            self.context_files = self.context_files[:8]
+            messagebox.showwarning("Context limit", "A maximum of 8 files can be attached at once.", parent=self)
+        self._update_context_label()
+        if added:
+            self.status.configure(text=f"CONTEXT ATTACHED · {len(self.context_files)} FILE(S)")
+
+    def clear_context_files(self) -> None:
+        self.context_files.clear()
+        self._update_context_label()
+
+    def open_command_palette(self) -> None:
+        if getattr(self, "_palette_window", None) and self._palette_window.winfo_exists():
+            self._palette_window.lift()
+            return
+        win = tk.Toplevel(self)
+        self._palette_window = win
+        win.title("CodeAgent · Command palette")
+        win.geometry("560x390")
+        win.transient(self)
+        win.configure(bg="#111318")
+        ttk.Label(win, text="COMMAND PALETTE  ·  type to filter",
+                  foreground="#9bbcff", font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(12, 7))
+        query = tk.StringVar()
+        entry = ttk.Entry(win, textvariable=query)
+        entry.pack(fill="x", padx=12, pady=(0, 8))
+        actions = [
+            ("New chat", self.new_chat),
+            ("Open project folder", self.choose_workspace),
+            ("Attach files to context", self.attach_context_files),
+            ("Clear attached context", self.clear_context_files),
+            ("Save conversation", self.save_session),
+            ("Load conversation", self.load_session),
+            ("Refresh project explorer and Git status", lambda: (self.refresh_files(), self.refresh_diff())),
+            ("Open autonomous engineering workspace", self.open_autonomous_workspace),
+            ("Stop current generation", self.cancel_generation),
+        ]
+        listing = tk.Listbox(win, bg="#17191e", fg="#e5e7eb", selectbackground="#334b70",
+                             relief="flat", activestyle="none", font=("Segoe UI", 10), height=13)
+        listing.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+
+        def render(*_args) -> None:
+            term = query.get().casefold().strip()
+            listing.delete(0, "end")
+            for label, _callback in actions:
+                if term in label.casefold():
+                    listing.insert("end", label)
+            if listing.size():
+                listing.selection_set(0)
+
+        def execute(_event=None) -> None:
+            selection = listing.curselection()
+            if not selection:
+                return
+            label = listing.get(selection[0])
+            callback = next((fn for name, fn in actions if name == label), None)
+            win.destroy()
+            if callback:
+                callback()
+
+        query.trace_add("write", render)
+        listing.bind("<Double-1>", execute)
+        listing.bind("<Return>", execute)
+        entry.bind("<Return>", lambda _event: (listing.focus_set(), execute()))
+        entry.bind("<Down>", lambda _event: listing.focus_set())
+        win.bind("<Escape>", lambda _event: win.destroy())
+        render()
+        entry.focus_set()
 
     def open_autonomous_workspace(self) -> None:
         if getattr(self, "_autonomous_window", None) and self._autonomous_window.winfo_exists():

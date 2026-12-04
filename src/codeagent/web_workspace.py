@@ -41,7 +41,21 @@ def _hash(data: bytes) -> str:
 def _safe_path(root: Path, value: str) -> Path:
     if not value or "\x00" in value:
         raise ValueError("Invalid path")
-    candidate = (root / value).resolve()
+    root = root.resolve()
+    raw = Path(value)
+    if raw.is_absolute():
+        raise PermissionError("Absolute paths are not accepted")
+    lexical = root / raw
+    try:
+        lexical.relative_to(root)
+    except ValueError as exc:
+        raise PermissionError("Path escapes the active workspace") from exc
+    current = lexical
+    while current != root:
+        if current.is_symlink():
+            raise PermissionError("Symlink paths are not accessible through the web workspace")
+        current = current.parent
+    candidate = lexical.resolve()
     if not candidate.is_relative_to(root):
         raise PermissionError("Path escapes the active workspace")
     relative = candidate.relative_to(root)
@@ -49,8 +63,6 @@ def _safe_path(root: Path, value: str) -> Path:
         raise PermissionError("Protected directory")
     if candidate.name.casefold() in SENSITIVE_NAMES or candidate.suffix.casefold() in {".pem", ".key", ".p12", ".pfx"}:
         raise PermissionError("Protected file")
-    if candidate.is_symlink():
-        raise PermissionError("Symlinks are not editable through the web workspace")
     return candidate
 
 
@@ -110,6 +122,10 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA foreign_keys=ON")
             yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         finally:
             db.close()
 
@@ -411,8 +427,12 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     async def metrics():
         model = {"reachable": False, "prompt_tokens": None, "generated_tokens": None}
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                response = await client.get(settings.base_url.rstrip("/") + "/metrics")
+            from urllib.parse import urlsplit, urlunsplit
+            parsed = urlsplit(settings.base_url.rstrip("/"))
+            metrics_path = parsed.path.removesuffix("/v1") + "/metrics"
+            metrics_url = urlunsplit((parsed.scheme, parsed.netloc, metrics_path, "", ""))
+            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+                response = await client.get(metrics_url)
                 if response.status_code == 200:
                     model["reachable"] = True
                     from .desktop_monitor import parse_prometheus_metrics, token_totals

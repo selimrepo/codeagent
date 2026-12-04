@@ -6,20 +6,16 @@ cd "$ROOT"
 
 python -m pip install --upgrade pip
 python scripts/vendor_monaco.py
-python -m pip install -e ".[desktop]" pyinstaller
+python -m pip install -e ".[dev]" pyinstaller
 
-rm -rf build dist
-python -m PyInstaller --noconfirm --clean --onefile --console \
-  --name codeagent --paths src \
-  --collect-all tree_sitter_language_pack scripts/cli_entry.py
-python -m PyInstaller --noconfirm --clean --onefile --windowed \
-  --name CodeAgentDesktop --paths src \
-  --collect-all tree_sitter_language_pack --collect-data codeagent --collect-all webview --collect-all uvicorn --collect-all fastapi --hidden-import codeagent.web_workspace scripts/desktop_entry.py
+rm -rf build dist release/electron
+mkdir -p dist/backend
+python -m PyInstaller --noconfirm --clean --onedir --console \
+  --name codeagent-web --distpath dist/backend --workpath build/backend --paths src \
+  --collect-all tree_sitter_language_pack --collect-data codeagent scripts/web_entry.py
 
-test -x dist/codeagent
-test -x dist/CodeAgentDesktop
-
+npm install --no-audit --no-fund
+npm run dist:linux
+test -f release/electron/CodeAgent-x86_64.AppImage
 mkdir -p release
-tar -czf release/CodeAgent-linux-x86_64.tar.gz \
-  -C dist codeagent CodeAgentDesktop
-sha256sum release/CodeAgent-linux-x86_64.tar.gz > release/SHA256SUMS-linux.txt
+sha256sum release/electron/CodeAgent-x86_64.AppImage > release/SHA256SUMS-linux.txt

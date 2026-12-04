@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import queue
-import shlex
 import shutil
 import subprocess
 import threading

@@ -79,6 +79,8 @@ class CodexDesktop(tk.Tk):
         self.path_label = ttk.Label(top, text=str(self.workspace), style="Muted.TLabel")
         self.path_label.pack(side="left", padx=18)
         ttk.Button(top, text="Open project", command=self.choose_workspace).pack(side="right")
+        ttk.Button(top, text="Autonomous workspace", command=self.open_autonomous_workspace,
+                   style="Accent.TButton").pack(side="right", padx=6)
         ttk.Button(top, text="Load session", command=self.load_session).pack(side="right", padx=4)
         ttk.Button(top, text="Save session", command=self.save_session).pack(side="right", padx=4)
         ttk.Button(top, text="New chat", command=self.new_chat).pack(side="right", padx=6)
@@ -712,6 +714,315 @@ class CodexDesktop(tk.Tk):
         except queue.Empty:
             pass
         self.after(60, self._drain)
+
+
+    def open_autonomous_workspace(self) -> None:
+        if getattr(self, "_autonomous_window", None) and self._autonomous_window.winfo_exists():
+            self._autonomous_window.lift()
+            return
+        win = tk.Toplevel(self)
+        self._autonomous_window = win
+        win.title("CodeAgent · Autonomous Workspace")
+        win.geometry("1180x820")
+        win.minsize(900, 650)
+        win.configure(bg="#111318")
+        win.transient(self)
+        events: queue.Queue = queue.Queue()
+        state = {"run_id": "", "worktree_id": "", "busy": False}
+
+        header = ttk.Frame(win, padding=12)
+        header.pack(fill="x")
+        ttk.Label(header, text="AUTONOMOUS CODING WORKSPACE",
+                  font=("Segoe UI", 14, "bold"), foreground="#9bbcff").pack(side="left")
+        ttk.Label(header, text=str(self.workspace), style="Muted.TLabel").pack(side="left", padx=18)
+        ttk.Button(header, text="Refresh all", command=lambda: refresh_all()).pack(side="right")
+
+        config = ttk.LabelFrame(win, text="Task configuration", padding=10)
+        config.pack(fill="x", padx=12, pady=(0, 8))
+        ttk.Label(config, text="Test command").grid(row=0, column=0, sticky="w")
+        test_entry = ttk.Entry(config, width=48)
+        test_entry.grid(row=0, column=1, sticky="ew", padx=6)
+        test_entry.insert(0, "pytest -q")
+        ttk.Label(config, text="Max repair iterations").grid(row=0, column=2, padx=(12, 0))
+        iterations = tk.StringVar(value="2")
+        ttk.Combobox(config, textvariable=iterations, values=("1", "2", "3", "4"),
+                     state="readonly", width=4).grid(row=0, column=3, padx=6)
+        allow_write = tk.BooleanVar(value=False)
+        allow_shell = tk.BooleanVar(value=False)
+        ttk.Checkbutton(config, text="Allow source patch application (explicit approval still required)",
+                        variable=allow_write).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(config, text="Allow Docker test execution",
+                        variable=allow_shell).grid(row=1, column=2, columnspan=2, sticky="w", pady=(8, 0))
+        config.columnconfigure(1, weight=1)
+
+        tabs = ttk.Notebook(win)
+        tabs.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        overview = ttk.Frame(tabs, padding=10)
+        graph_tab = ttk.Frame(tabs, padding=10)
+        worktree_tab = ttk.Frame(tabs, padding=10)
+        tabs.add(overview, text="Plan & Run")
+        tabs.add(graph_tab, text="Dependency DAG")
+        tabs.add(worktree_tab, text="Worktrees · Regression · Merge")
+
+        ttk.Label(overview, text="Task request").pack(anchor="w")
+        task_entry = tk.Text(overview, height=4, bg="#22252c", fg="#f2f3f5",
+                             insertbackground="white", relief="flat", wrap="word", padx=8, pady=7)
+        task_entry.pack(fill="x", pady=(4, 8))
+        task_entry.insert("1.0", "Refactor the rendering pipeline")
+        buttons = ttk.Frame(overview)
+        buttons.pack(fill="x", pady=(0, 8))
+        ttk.Button(buttons, text="Capture test baseline", command=lambda: launch("baseline")).pack(side="left", padx=(0, 5))
+        ttk.Button(buttons, text="Plan & generate patch", style="Accent.TButton",
+                   command=lambda: launch("run")).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Approve patch + test/review",
+                   command=lambda: launch("resume")).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Refresh run status", command=lambda: launch("status")).pack(side="left", padx=5)
+        run_info = ttk.Label(overview, text="No active engineering run.", style="Muted.TLabel")
+        run_info.pack(anchor="w", pady=(0, 5))
+        ttk.Label(overview, text="Architect plan / execution evidence").pack(anchor="w")
+        plan_view = tk.Text(overview, height=10, bg="#111318", fg="#dce3ee",
+                            relief="flat", wrap="word", font=("Consolas", 9))
+        plan_view.pack(fill="both", expand=True, pady=(4, 8))
+        ttk.Label(overview, text="Staged patch preview").pack(anchor="w")
+        patch_view = tk.Text(overview, height=9, bg="#111318", fg="#dce3ee",
+                             relief="flat", wrap="none", font=("Consolas", 8))
+        patch_view.pack(fill="both", expand=True, pady=(4, 0))
+        for view in (plan_view, patch_view):
+            view.configure(state="disabled")
+
+        graph_tree = ttk.Treeview(graph_tab, columns=("role", "status", "dependencies", "title"),
+                                  show="headings")
+        for col, label, width in (("role", "Role", 110), ("status", "Status", 110),
+                                  ("dependencies", "Depends on", 260), ("title", "Task", 480)):
+            graph_tree.heading(col, text=label)
+            graph_tree.column(col, width=width, anchor="w")
+        graph_tree.pack(fill="both", expand=True)
+
+        worktree_tree = ttk.Treeview(worktree_tab, columns=("branch", "status", "path"),
+                                     show="headings", height=8)
+        for col, label, width in (("branch", "Branch", 230), ("status", "State", 90),
+                                  ("path", "Worktree path", 520)):
+            worktree_tree.heading(col, text=label)
+            worktree_tree.column(col, width=width, anchor="w")
+        worktree_tree.pack(fill="both", expand=True)
+        worktree_tree.bind("<<TreeviewSelect>>", lambda _e: select_worktree())
+        selected_label = ttk.Label(worktree_tab, text="Selected worktree: none", style="Muted.TLabel")
+        selected_label.pack(anchor="w", pady=6)
+        merge_buttons = ttk.Frame(worktree_tab)
+        merge_buttons.pack(fill="x")
+        ttk.Button(merge_buttons, text="Run regression analysis",
+                   command=lambda: launch("regress")).pack(side="left", padx=(0, 6))
+        ttk.Button(merge_buttons, text="Approve & merge into current branch",
+                   style="Accent.TButton", command=lambda: approve_merge()).pack(side="left", padx=6)
+        ttk.Label(worktree_tab, text="Merge is a separate irreversible repository operation. Review the report and diff before approval.",
+                  style="Muted.TLabel").pack(anchor="w", pady=7)
+
+        activity_frame = ttk.LabelFrame(win, text="Activity / audit log", padding=6)
+        activity_frame.pack(fill="both", padx=12, pady=(0, 10))
+        activity = tk.Text(activity_frame, height=6, bg="#111318", fg="#cbd5e1",
+                           relief="flat", wrap="word", font=("Consolas", 8), state="disabled")
+        activity.pack(fill="both", expand=True)
+
+        def log(message: str) -> None:
+            activity.configure(state="normal")
+            activity.insert("end", message.rstrip() + "\n")
+            activity.see("end")
+            activity.configure(state="disabled")
+
+        def set_text(widget: tk.Text, value: str) -> None:
+            widget.configure(state="normal")
+            widget.delete("1.0", "end")
+            widget.insert("1.0", value)
+            widget.configure(state="disabled")
+
+        def set_busy(value: bool) -> None:
+            state["busy"] = value
+            win.configure(cursor="watch" if value else "")
+            if value:
+                run_info.configure(text="Operation running in background…")
+            win.update_idletasks()
+
+        def worker(action: str, fn) -> None:
+            if state["busy"]:
+                return
+            set_busy(True)
+            def execute():
+                try:
+                    result = fn()
+                    events.put(("result", action, result))
+                except Exception as exc:
+                    events.put(("error", action, f"{type(exc).__name__}: {exc}"))
+                finally:
+                    events.put(("finished", action, None))
+            threading.Thread(target=execute, daemon=True).start()
+
+        def launch(action: str) -> None:
+            if state["busy"]:
+                return
+            command = test_entry.get().strip()
+            task = task_entry.get("1.0", "end").strip()
+            if action in {"baseline", "run", "resume"} and not command:
+                messagebox.showwarning("Test command required", "Enter the test command to run.", parent=win)
+                return
+            if action == "run" and not task:
+                messagebox.showwarning("Task required", "Describe the coding task.", parent=win)
+                return
+            if action in {"baseline", "run", "resume"} and not allow_shell.get():
+                messagebox.showwarning("Permission required", "Enable Docker test execution for this operation.", parent=win)
+                return
+            if action in {"run", "resume"} and not allow_write.get():
+                messagebox.showwarning("Permission required", "Enable source patch application. Patch still requires the separate approval button.", parent=win)
+                return
+
+            def operation():
+                from .autonomous_workspace import AutonomousWorkspace
+                from .engineering import EngineeringPipeline
+                from .config import Settings as RuntimeSettings
+                settings = RuntimeSettings(workspace=self.workspace, allow_write=allow_write.get(),
+                                           allow_shell=allow_shell.get(),
+                                           sandbox_image=self.settings.sandbox_image,
+                                           sandbox_memory=self.settings.sandbox_memory,
+                                           sandbox_cpus=self.settings.sandbox_cpus,
+                                           sandbox_timeout=self.settings.sandbox_timeout)
+                if action == "baseline":
+                    return {"baseline": AutonomousWorkspace(self.workspace).capture_baseline(command)}
+                if action == "run":
+                    async def run_pipeline():
+                        pipeline = EngineeringPipeline(settings)
+                        try:
+                            return await pipeline.run(task, test_command=command,
+                                                      max_iterations=int(iterations.get()))
+                        finally:
+                            await pipeline.close()
+                    return {"run": asyncio.run(run_pipeline())}
+                if action == "resume":
+                    if not state["run_id"]:
+                        raise ValueError("No run ID. Start a task first or load a run ID in the future.")
+                    async def resume_pipeline():
+                        pipeline = EngineeringPipeline(settings)
+                        try:
+                            return await pipeline.resume(state["run_id"], approve_patch=True)
+                        finally:
+                            await pipeline.close()
+                    return {"run": asyncio.run(resume_pipeline())}
+                if action == "status":
+                    if not state["run_id"]:
+                        raise ValueError("No active run ID")
+                    async def read_status():
+                        pipeline = EngineeringPipeline(settings)
+                        try:
+                            return pipeline.status(state["run_id"])
+                        finally:
+                            await pipeline.close()
+                    return {"status": asyncio.run(read_status())}
+                if action == "regress":
+                    if not state["worktree_id"]:
+                        raise ValueError("Select a worktree first")
+                    return {"regression": AutonomousWorkspace(self.workspace).regression_report(state["worktree_id"])}
+                raise ValueError(f"Unknown UI action: {action}")
+            worker(action, operation)
+
+        def select_worktree() -> None:
+            selection = worktree_tree.selection()
+            if not selection:
+                return
+            values = worktree_tree.item(selection[0], "values")
+            if values:
+                state["worktree_id"] = selection[0]
+                selected_label.configure(text=f"Selected worktree: {state['worktree_id']} · {values[0]}")
+                tabs.select(worktree_tab)
+
+        def approve_merge() -> None:
+            if state["busy"]:
+                return
+            if not state["worktree_id"]:
+                messagebox.showwarning("Worktree required", "Select a worktree first.", parent=win)
+                return
+            if not messagebox.askyesno("Confirm merge",
+                    f"Merge the selected task branch into the current branch?\n\nWorktree: {state['worktree_id']}\n\nThis changes the primary checkout.",
+                    parent=win):
+                return
+            def operation():
+                from .autonomous_workspace import AutonomousWorkspace
+                return {"merge": AutonomousWorkspace(self.workspace).merge(state["worktree_id"], approved=True)}
+            worker("merge", operation)
+
+        def refresh_all() -> None:
+            if state["busy"]:
+                return
+            def operation():
+                from .orchestrator import MultiAgentOrchestrator
+                from .worktrees import WorktreeManager
+                manager = MultiAgentOrchestrator(self.workspace / ".codeagent")
+                try:
+                    nodes = manager.list()
+                finally:
+                    manager.close()
+                return {"refresh": {"nodes": nodes, "worktrees": WorktreeManager(self.workspace).list()}}
+            worker("refresh", operation)
+
+        def update_run(data: dict) -> None:
+            state["run_id"] = data.get("id", state["run_id"])
+            state["worktree_id"] = data.get("worktree_id", state["worktree_id"])
+            run_info.configure(text=f"Run {state['run_id'] or '—'} · phase: {data.get('phase', 'unknown')} · worktree: {state['worktree_id'] or '—'}")
+            set_text(plan_view, data.get("plan", data.get("message", "")))
+            set_text(patch_view, data.get("patch_preview", ""))
+            if state["worktree_id"]:
+                selected_label.configure(text=f"Selected worktree: {state['worktree_id']}")
+
+        def render_refresh(data: dict) -> None:
+            graph_tree.delete(*graph_tree.get_children())
+            for node in data.get("nodes", []):
+                deps = ", ".join(node.get("dependencies", []))
+                graph_tree.insert("", "end", iid=node["id"], values=(
+                    node.get("role", ""), node.get("status", ""), deps, node.get("title", "")))
+            worktree_tree.delete(*worktree_tree.get_children())
+            for item in data.get("worktrees", []):
+                worktree_tree.insert("", "end", iid=item["id"], values=(
+                    item.get("branch", ""), item.get("status", ""), item.get("path", "")))
+            log(f"Refreshed DAG ({len(data.get('nodes', []))} nodes) and worktrees ({len(data.get('worktrees', []))}).")
+
+        def poll() -> None:
+            if not win.winfo_exists():
+                return
+            try:
+                while True:
+                    kind, action, value = events.get_nowait()
+                    if kind == "result":
+                        if "baseline" in value:
+                            baseline = value["baseline"]
+                            log(f"Baseline captured at {baseline.get('base_head')} · test exit {baseline['evidence']['exit_code']}")
+                            run_info.configure(text=f"Baseline: {baseline.get('base_head')} · test passed: {baseline['evidence']['passed']}")
+                        elif "run" in value:
+                            data = value["run"]
+                            update_run(data)
+                            log(f"Engineering run {data.get('id')} · phase {data.get('phase')} · worktree {data.get('worktree_id')}")
+                        elif "status" in value:
+                            update_run(value["status"])
+                            log(f"Run status: {value['status'].get('phase')}")
+                        elif "regression" in value:
+                            report = value["regression"]
+                            log(f"Regression result: clean={report.get('regression_free')} · new failures={report.get('new_failures')} · opaque={report.get('opaque_failure')}")
+                            set_text(plan_view, json.dumps(report, ensure_ascii=False, indent=2))
+                        elif "merge" in value:
+                            log(f"MERGED · {value['merge'].get('merge_commit')}")
+                            messagebox.showinfo("Merge completed", f"Merge commit: {value['merge'].get('merge_commit')}", parent=win)
+                        elif "refresh" in value:
+                            render_refresh(value["refresh"])
+                    elif kind == "error":
+                        log(f"{action.upper()} ERROR · {value}")
+                        messagebox.showerror(f"{action.title()} failed", value, parent=win)
+                    elif kind == "finished":
+                        set_busy(False)
+                        refresh_all()
+            except queue.Empty:
+                pass
+            win.after(100, poll)
+
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
+        log("Autonomous workspace ready. Baseline → plan/patch → approve/test/review → regression → separately approved merge.")
+        poll()
+        refresh_all()
 
 
 def main() -> None:

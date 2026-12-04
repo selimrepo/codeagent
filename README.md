@@ -227,6 +227,24 @@ CODEAGENT_REQUEST_TIMEOUT=180
 - **IDE launch:** Open the current workspace in VS Code (`code`), IntelliJ IDEA (`idea`), Android Studio (`studio`) or Unity (`unity`) when the corresponding launcher is on PATH.
 - **Task execution:** Run a typed command through the existing Docker sandbox from the desktop task bar. Docker task execution is disabled until explicitly enabled.
 - **Repository explorer and Git status:** Browse files and refresh the working-tree status while keeping one shared local-model conversation.
+- **Explicit file context:** Attach up to eight project files to a prompt. Attachments are bounded by file and total-context limits, restricted to the active workspace, and reject common credential/key files. Attached source is marked as untrusted reference data.
+- **Source control panel:** Inspect per-file diffs, stage or unstage one selected path, and commit only the staged set. Git operations use argument arrays (not shell interpolation); committing always requires a message and confirmation.
+- **Command palette:** Press `Ctrl+Shift+P` to search desktop actions without navigating menus.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Shift+P` | Open command palette |
+| `Ctrl+L` | Focus the chat composer |
+| `Ctrl+Enter` | Send the current prompt |
+| `Ctrl+N` | Start a new chat |
+| `Ctrl+S` | Save the current session |
+| `Ctrl+O` | Choose a project folder |
+| `Ctrl+Shift+R` | Refresh explorer and Git status |
+| `Escape` | Request cancellation of the active generation |
+
+The **Source control** window previews tracked and untracked changes. Stage/unstage operations affect only the selected file. **Commit staged…** commits the already-staged set and does not automatically stage unrelated working-tree changes.
 
 ### Autonomous workspace UI
 

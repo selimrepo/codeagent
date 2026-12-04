@@ -94,10 +94,47 @@ class PatchDecision(BaseModel):
     approved: bool = False
 
 
+class PatchSelection(BaseModel):
+    accepted_hunks: list[int] = Field(max_length=500)
+
+
 class IDECommand(BaseModel):
     ide: str = Field(pattern="^(unity|vscode|jetbrains)$")
     command: str = Field(min_length=1, max_length=100)
     arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+def _patch_sections(diff: str) -> list[dict[str, Any]]:
+    sections: list[dict[str, Any]] = []
+    current: list[str] = []
+    for line in diff.splitlines(keepends=True):
+        if line.startswith("diff --git ") and current:
+            sections.append(_parse_patch_section(current))
+            current = []
+        current.append(line)
+    if current:
+        sections.append(_parse_patch_section(current))
+    return sections
+
+
+def _parse_patch_section(lines: list[str]) -> dict[str, Any]:
+    first_hunk = next((i for i, line in enumerate(lines) if line.startswith("@@ ")), len(lines))
+    hunks: list[str] = []
+    current: list[str] = []
+    for line in lines[first_hunk:]:
+        if line.startswith("@@ ") and current:
+            hunks.append("".join(current))
+            current = []
+        current.append(line)
+    if current:
+        hunks.append("".join(current))
+    header = "".join(lines[:first_hunk])
+    path = "unknown"
+    for line in lines[:first_hunk]:
+        if line.startswith("+++ b/"):
+            path = line[6:].strip()
+            break
+    return {"path": path, "header": header, "hunks": hunks}
 
 
 def create_app(workspace: Path | None = None) -> FastAPI:
@@ -468,6 +505,84 @@ def create_app(workspace: Path | None = None) -> FastAPI:
                 except (OSError, ValueError):
                     continue
         return items
+
+    @app.get("/api/patches/{run_id}")
+    async def patch_detail(run_id: str):
+        if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+            raise HTTPException(400, "Invalid run id")
+        state_file = root / ".codeagent" / "engineering" / (run_id + ".json")
+        if not state_file.is_file():
+            raise HTTPException(404, "Engineering run not found")
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        if state.get("phase") != "awaiting_approval":
+            raise HTTPException(409, "Run is not awaiting patch review")
+        patch_id = state.get("patch_id", "")
+        if not re.fullmatch(r"[a-f0-9]{32}", patch_id):
+            raise HTTPException(400, "Invalid patch id")
+        patch_file = root / ".codeagent" / "engineering" / run_id / "patches" / (patch_id + ".json")
+        patch = json.loads(patch_file.read_text(encoding="utf-8"))
+        if _hash(patch["diff"].encode()) != patch.get("sha256"):
+            raise HTTPException(409, "Patch integrity check failed")
+        sections = _patch_sections(patch["diff"])
+        hunks = []
+        index = 0
+        for section in sections:
+            for hunk in section["hunks"]:
+                hunks.append({"index": index, "path": section["path"], "diff": hunk,
+                              "selected": index not in patch.get("rejected_hunks", [])})
+                index += 1
+        return {"run_id": run_id, "patch_id": patch_id, "hunks": hunks}
+
+    @app.post("/api/patches/{run_id}/selection")
+    async def select_patch_hunks(run_id: str, body: PatchSelection):
+        if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+            raise HTTPException(400, "Invalid run id")
+        state_file = root / ".codeagent" / "engineering" / (run_id + ".json")
+        if not state_file.is_file():
+            raise HTTPException(404, "Engineering run not found")
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        if state.get("phase") != "awaiting_approval":
+            raise HTTPException(409, "Run is not awaiting patch review")
+        patch_id = state.get("patch_id", "")
+        if not re.fullmatch(r"[a-f0-9]{32}", patch_id):
+            raise HTTPException(400, "Invalid patch id")
+        patch_file = root / ".codeagent" / "engineering" / run_id / "patches" / (patch_id + ".json")
+        patch = json.loads(patch_file.read_text(encoding="utf-8"))
+        if patch.get("status") != "pending" or _hash(patch["diff"].encode()) != patch.get("sha256"):
+            raise HTTPException(409, "Patch is not pending or failed integrity validation")
+        sections = _patch_sections(patch["diff"])
+        total = sum(len(section["hunks"]) for section in sections)
+        accepted = set(body.accepted_hunks)
+        if any(index < 0 or index >= total for index in accepted):
+            raise HTTPException(400, "Hunk index out of range")
+        if not accepted:
+            raise HTTPException(400, "At least one hunk must be selected; reject the entire patch instead")
+        selected_sections = []
+        index = 0
+        for section in sections:
+            chosen = []
+            for hunk in section["hunks"]:
+                if index in accepted:
+                    chosen.append(hunk)
+                index += 1
+            if chosen:
+                selected_sections.append(section["header"] + "".join(chosen))
+        selected_diff = "".join(selected_sections)
+        if not selected_diff.strip():
+            raise HTTPException(400, "Selected patch is empty")
+        patch["diff"] = selected_diff
+        patch["sha256"] = _hash(selected_diff.encode())
+        patch["selected_hunks"] = sorted(accepted)
+        patch["status"] = "pending"
+        temp_patch = patch_file.with_suffix(".tmp")
+        temp_patch.write_text(json.dumps(patch, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp_patch, patch_file)
+        state["patch_preview"] = selected_diff[:30000]
+        temp_state = state_file.with_suffix(".tmp")
+        temp_state.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp_state, state_file)
+        return {"run_id": run_id, "selected_hunks": sorted(accepted), "total_hunks": total,
+                "diff_bytes": len(selected_diff.encode())}
 
     @app.post("/api/patches/{run_id}/approve")
     async def approve_patch(run_id: str, body: PatchDecision):

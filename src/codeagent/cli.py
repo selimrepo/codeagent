@@ -233,5 +233,40 @@ def models():
     if not all(item["ok"] and item.get("model_visible", True) for item in results):
         raise typer.Exit(code=1)
 
+
+@app.command()
+def autonomous(action: str = typer.Argument(..., help="baseline|regress|merge"),
+               workspace: Path = typer.Option(Path.cwd(), "--workspace", "-w"),
+               task_id: str = typer.Option("", "--id"),
+               test_command: str = typer.Option("", "--test-command"),
+               approve_merge: bool = typer.Option(False, "--approve-merge")):
+    """Capture test baseline, detect regressions in a task worktree, and merge only after approval."""
+    from .autonomous_workspace import AutonomousWorkspace
+    engine = AutonomousWorkspace(workspace)
+    try:
+        if action == "baseline":
+            if not test_command:
+                raise typer.BadParameter("--test-command is required for baseline")
+            output = engine.capture_baseline(test_command)
+        elif action == "regress":
+            if not task_id:
+                raise typer.BadParameter("--id is required for regress")
+            output = engine.regression_report(task_id)
+        elif action == "merge":
+            if not task_id:
+                raise typer.BadParameter("--id is required for merge")
+            output = engine.merge(task_id, approved=approve_merge)
+        else:
+            raise typer.BadParameter("action must be baseline, regress or merge")
+        console.print_json(json.dumps(output, ensure_ascii=False))
+        if action == "regress" and not output.get("regression_free", False):
+            raise typer.Exit(code=2)
+    except (ValueError, RuntimeError, PermissionError, FileNotFoundError, TimeoutError) as exc:
+        console.print(f"[red]Autonomous workspace error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    finally:
+        engine.worktrees  # Keep manager state available for the command lifetime.
+
+
 if __name__ == "__main__":
     app()

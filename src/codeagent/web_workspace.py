@@ -11,6 +11,7 @@ import hashlib
 from contextlib import contextmanager
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -453,7 +454,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     async def reject_patch(run_id: str, body: PatchDecision):
         if not body.approved:
             raise HTTPException(400, "Explicit approved=true is required to confirm rejection")
-        if not __import__("re").fullmatch(r"[a-f0-9]{32}", run_id):
+        if not re.fullmatch(r"[a-f0-9]{32}", run_id):
             raise HTTPException(400, "Invalid run id")
         state_file = root / ".codeagent" / "engineering" / (run_id + ".json")
         if not state_file.is_file():
@@ -463,6 +464,8 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             if state.get("phase") != "awaiting_approval":
                 raise HTTPException(409, "Run is not awaiting patch review")
             patch_id = state.get("patch_id", "")
+            if not re.fullmatch(r"[a-f0-9]{32}", patch_id):
+                raise HTTPException(400, "Invalid patch id in run state")
             patch_file = root / ".codeagent" / "engineering" / run_id / "patches" / (patch_id + ".json")
             if patch_file.is_file():
                 patch = json.loads(patch_file.read_text(encoding="utf-8"))

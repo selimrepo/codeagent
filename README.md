@@ -125,6 +125,37 @@ Tree-sitter provides syntax and source locations; it cannot infer full types by 
 
 
 
+
+## Autonomous coding workspace (baseline + regression + merge gates)
+
+The engineering pipeline already creates a persisted Architect → Developer → Tester/Reviewer → Debugger dependency graph and a dedicated Git worktree per run. Inspect the graph with:
+
+```powershell
+codeagent orchestrate graph --workspace D:\\MyProject
+```
+
+Before starting an autonomous change, capture the current repository test baseline from a clean primary checkout. Tests run through the constrained Docker sandbox:
+
+```powershell
+codeagent autonomous baseline --workspace D:\\MyProject --test-command "pytest -q"
+codeagent engineering run "Implement the requested feature" --workspace D:\\MyProject --allow-write --allow-shell --test-command "pytest -q"
+```
+
+Review the staged patch, then explicitly approve the patch application and engineering test/review loop:
+
+```powershell
+codeagent engineering resume --workspace D:\\MyProject --id RUN_ID --approve-patch --allow-write --allow-shell
+```
+
+After the engineering run completes, run the baseline comparison against its isolated worktree (the worktree ID is reported in the engineering run state), then approve a separate merge:
+
+```powershell
+codeagent autonomous regress --workspace D:\\MyProject --id WORKTREE_ID
+codeagent autonomous merge --workspace D:\\MyProject --id WORKTREE_ID --approve-merge
+```
+
+The merge gate requires a clean primary checkout, unchanged baseline HEAD, unchanged candidate HEAD since regression analysis, a candidate based on the baseline commit, and an explicit `--approve-merge`. It creates a non-fast-forward merge commit; it never silently merges a worktree. Regression detection compares recognizable failing test identifiers (including pytest FAILED/ERROR lines) against the captured baseline. An opaque non-zero test run is blocked conservatively. This is test-output regression detection, not proof of semantic correctness; keep independent review and CI enabled. If test output format does not expose stable failing test identifiers, the gate will conservatively block rather than infer equivalence.
+
 ## Desktop application
 
 The desktop application is a Codex-style, single-model workspace backed by one OpenAI-compatible llama.cpp endpoint.

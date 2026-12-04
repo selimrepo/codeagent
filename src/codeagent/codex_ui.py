@@ -10,6 +10,7 @@ import queue
 import shutil
 import subprocess
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -41,6 +42,10 @@ class CodexDesktop(tk.Tk):
         self.workspace = self.settings.workspace.expanduser().resolve()
         self.events: queue.Queue = queue.Queue()
         self.busy = False
+        self.cancel_event = threading.Event()
+        self.turn_started = 0.0
+        self.first_token_at = 0.0
+        self.stream_chars = 0
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.proposals: dict[str, dict] = {}
         self.selected_proposal: str | None = None
@@ -74,6 +79,8 @@ class CodexDesktop(tk.Tk):
         self.path_label = ttk.Label(top, text=str(self.workspace), style="Muted.TLabel")
         self.path_label.pack(side="left", padx=18)
         ttk.Button(top, text="Open project", command=self.choose_workspace).pack(side="right")
+        ttk.Button(top, text="Load session", command=self.load_session).pack(side="right", padx=4)
+        ttk.Button(top, text="Save session", command=self.save_session).pack(side="right", padx=4)
         ttk.Button(top, text="New chat", command=self.new_chat).pack(side="right", padx=6)
 
         idebar = ttk.Frame(self, padding=(10, 0, 10, 8))
@@ -137,6 +144,8 @@ class CodexDesktop(tk.Tk):
         ttk.Checkbutton(permissions, text="Allow Docker task execution", variable=self.allow_shell).pack(side="left", padx=12)
         self.send_button = ttk.Button(permissions, text="Send ↑", style="Accent.TButton", command=self.send)
         self.send_button.pack(side="right")
+        self.cancel_button = ttk.Button(permissions, text="Stop ■", command=self.cancel_generation, state="disabled")
+        self.cancel_button.pack(side="right", padx=6)
         self.prompt = tk.Text(composer, height=4, bg="#22252c", fg="#f2f3f5",
                               insertbackground="white", relief="flat", wrap="word",
                               padx=11, pady=9, font=("Segoe UI", 10))
@@ -170,6 +179,8 @@ class CodexDesktop(tk.Tk):
         footer.pack(fill="x")
         self.status = ttk.Label(footer, text="● READY · ONE LLAMA.CPP MODEL", style="Muted.TLabel")
         self.status.pack(side="left")
+        self.telemetry = ttk.Label(footer, text="TTFT -- · 0 tok/s · 0 chars", style="Muted.TLabel")
+        self.telemetry.pack(side="left", padx=18)
         self.model_label = ttk.Label(footer, text=f"{self.settings.model} · {self.settings.base_url}",
                                      style="Muted.TLabel")
         self.model_label.pack(side="right")
@@ -195,6 +206,73 @@ class CodexDesktop(tk.Tk):
         self.chat.delete("1.0", "end")
         self.chat.configure(state="disabled")
         self._append("CodeAgent", "New conversation · one local model.", "assistant")
+
+    def save_session(self) -> None:
+        if self.busy:
+            messagebox.showwarning("Session", "Stop the active generation before saving.")
+            return
+        path = filedialog.asksaveasfilename(initialdir=str(self.workspace), defaultextension=".json",
+            filetypes=[("CodeAgent session", "*.json")], title="Save conversation")
+        if not path:
+            return
+        payload = {"format": "codeagent-session", "version": 1, "workspace": str(self.workspace),
+                   "model": self.settings.model, "messages": self.messages,
+                   "pending_proposals": self.proposals}
+        try:
+            Path(path).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.status.configure(text=f"SESSION SAVED · {Path(path).name}")
+        except OSError as exc:
+            messagebox.showerror("Save session failed", str(exc))
+
+    def load_session(self) -> None:
+        if self.busy:
+            messagebox.showwarning("Session", "Stop the active generation before loading.")
+            return
+        path = filedialog.askopenfilename(initialdir=str(self.workspace),
+            filetypes=[("CodeAgent session", "*.json")], title="Load conversation")
+        if not path:
+            return
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            if payload.get("format") != "codeagent-session" or payload.get("version") != 1:
+                raise ValueError("Unsupported session format or version")
+            messages = payload.get("messages")
+            if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
+                raise ValueError("Session does not contain a valid conversation")
+            if any(not isinstance(m, dict) or m.get("role") not in {"system", "user", "assistant", "tool"} for m in messages):
+                raise ValueError("Session contains an invalid message")
+            workspace = Path(payload.get("workspace", self.workspace)).expanduser().resolve()
+            if not workspace.is_dir():
+                raise ValueError(f"Session workspace does not exist: {workspace}")
+            self.workspace = workspace
+            self.settings.workspace = workspace
+            self.path_label.configure(text=str(workspace))
+            self.messages = messages
+            proposals = payload.get("pending_proposals", {})
+            self.proposals = proposals if isinstance(proposals, dict) else {}
+            self.chat.configure(state="normal")
+            self.chat.delete("1.0", "end")
+            for item in messages[1:]:
+                role = item.get("role")
+                if role == "user":
+                    self.chat.insert("end", "You\n", "user")
+                    self.chat.insert("end", str(item.get("content", "")) + "\n\n", "body")
+                elif role == "assistant" and item.get("content"):
+                    self.chat.insert("end", "CodeAgent\n", "assistant")
+                    self.chat.insert("end", str(item["content"]) + "\n\n", "body")
+            self.chat.configure(state="disabled")
+            self._refresh_proposal_list()
+            self.refresh_files()
+            self.refresh_diff()
+            self.status.configure(text=f"SESSION LOADED · {Path(path).name}")
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            messagebox.showerror("Load session failed", str(exc))
+
+    def cancel_generation(self) -> None:
+        if self.busy:
+            self.cancel_event.set()
+            self.cancel_button.configure(state="disabled")
+            self.status.configure(text="STOP REQUESTED · WAITING FOR STREAM")
 
     def choose_workspace(self) -> None:
         selected = filedialog.askdirectory(initialdir=str(self.workspace))
@@ -454,7 +532,13 @@ class CodexDesktop(tk.Tk):
         self._append("You", prompt, "user")
         self.messages.append({"role": "user", "content": prompt})
         self.busy = True
+        self.cancel_event.clear()
+        self.turn_started = time.monotonic()
+        self.first_token_at = 0.0
+        self.stream_chars = 0
+        self.telemetry.configure(text="TTFT -- · 0 tok/s · 0 chars")
         self.send_button.configure(state="disabled")
+        self.cancel_button.configure(state="normal")
         self.status.configure(text="STREAMING · LLAMA.CPP")
         self._append("CodeAgent", " ", "assistant")
         allow_write, allow_shell = self.allow_write.get(), self.allow_shell.get()
@@ -470,6 +554,8 @@ class CodexDesktop(tk.Tk):
                           timeout=settings.request_timeout) as response:
             response.raise_for_status()
             for line in response.iter_lines():
+                if self.cancel_event.is_set():
+                    break
                 if not line or not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
@@ -486,7 +572,15 @@ class CodexDesktop(tk.Tk):
                 token = delta.get("content")
                 if isinstance(token, str) and token:
                     content_parts.append(token)
+                    now = time.monotonic()
+                    if not self.first_token_at:
+                        self.first_token_at = now
+                    self.stream_chars += len(token)
+                    elapsed = max(now - self.first_token_at, 0.001)
+                    rate = self.stream_chars / 4.0 / elapsed
+                    ttft = self.first_token_at - self.turn_started
                     self.events.put(("token", token))
+                    self.events.put(("metrics", f"TTFT {ttft:.2f}s · ~{rate:.1f} tok/s · {self.stream_chars} chars"))
                 for item in delta.get("tool_calls") or []:
                     index = item.get("index", 0)
                     call = tool_calls.setdefault(index, {"id": "", "type": "function",
@@ -517,6 +611,9 @@ class CodexDesktop(tk.Tk):
                 sandbox_memory=settings.sandbox_memory, sandbox_cpus=settings.sandbox_cpus,
                 sandbox_timeout=settings.sandbox_timeout)
             for _ in range(20):
+                if self.cancel_event.is_set():
+                    self.events.put(("answer", "Generation stopped by user."))
+                    break
                 payload = {"model": settings.model, "messages": self.messages,
                            "temperature": settings.temperature, "top_p": settings.top_p,
                            "max_tokens": settings.max_tokens}
@@ -531,6 +628,11 @@ class CodexDesktop(tk.Tk):
                 if specs:
                     payload.update({"tools": specs, "tool_choice": "auto"})
                 message = self._stream_request(settings, payload)
+                if self.cancel_event.is_set():
+                    if message.get("content"):
+                        self.messages.append(message)
+                    self.events.put(("answer", "Generation stopped by user. Partial response retained."))
+                    break
                 self.messages.append(message)
                 calls = message.get("tool_calls") or []
                 if not calls:
@@ -583,9 +685,12 @@ class CodexDesktop(tk.Tk):
                     self._append("Pending change", f"{value} · review the file diff before accepting.", "assistant")
                 elif kind == "gitstatus":
                     self.status.configure(text=f"READY · {value[:120]}")
+                elif kind == "metrics":
+                    self.telemetry.configure(text=value)
                 elif kind == "finished":
                     self.busy = False
                     self.send_button.configure(state="normal")
+                    self.cancel_button.configure(state="disabled")
                     self.status.configure(text="● READY · ONE LLAMA.CPP MODEL")
                     self.refresh_files()
                     self.refresh_diff()

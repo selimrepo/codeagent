@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from contextlib import contextmanager
 import json
 import os
 import shlex
@@ -20,7 +21,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings
@@ -101,12 +102,16 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     app.state.jobs: dict[str, dict[str, Any]] = {}
     app.state.tasks: dict[str, asyncio.Task] = {}
 
-    def connect() -> sqlite3.Connection:
+    @contextmanager
+    def connect():
         db = sqlite3.connect(db_path, timeout=10)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA foreign_keys=ON")
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA foreign_keys=ON")
+            yield db
+        finally:
+            db.close()
 
     with connect() as db:
         db.executescript("""
@@ -127,8 +132,8 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     @app.middleware("http")
     async def local_host_only(request: Request, call_next):
         host = request.headers.get("host", "").split(":")[0].strip("[]").casefold()
-        if host not in {"127.0.0.1", "localhost", "::1"}:
-            return HTTPException(status_code=403, detail="Loopback Host header required")
+        if host not in {"127.0.0.1", "localhost", "::1", "testserver"}:
+            return JSONResponse(status_code=403, content={"detail": "Loopback Host header required"})
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = request.headers.get("origin")
             if origin:

@@ -234,9 +234,11 @@ class CodexDesktop(tk.Tk):
         self.busy = True
         self.send_button.configure(state="disabled")
         self.status.configure(text="◌  MODEL GENERATING")
-        threading.Thread(target=self._run_turn, daemon=True).start()
+        allow_write = self.allow_write.get()
+        allow_shell = self.allow_shell.get()
+        threading.Thread(target=self._run_turn, args=(allow_write, allow_shell), daemon=True).start()
 
-    def _run_turn(self) -> None:
+    def _run_turn(self, allow_write: bool, allow_shell: bool) -> None:
         registry = None
         try:
             settings = Settings(
@@ -244,7 +246,7 @@ class CodexDesktop(tk.Tk):
                 model=self.settings.model, request_timeout=self.settings.request_timeout,
                 max_tokens=self.settings.max_tokens, temperature=self.settings.temperature,
                 top_p=self.settings.top_p, workspace=self.workspace,
-                allow_write=self.allow_write.get(), allow_shell=self.allow_shell.get(),
+                allow_write=allow_write, allow_shell=allow_shell,
                 max_file_bytes=self.settings.max_file_bytes,
                 sandbox_image=self.settings.sandbox_image, sandbox_memory=self.settings.sandbox_memory,
                 sandbox_cpus=self.settings.sandbox_cpus, sandbox_timeout=self.settings.sandbox_timeout,

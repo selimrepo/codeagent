@@ -67,3 +67,44 @@ def test_patch_hunk_parser_keeps_file_headers_and_separate_hunks():
     assert sections[0]["path"] == "src/a.py"
     assert len(sections[0]["hunks"]) == 2
     assert sections[0]["hunks"][1].startswith("@@ -10,2 +10,2 @@")
+
+
+
+def test_patch_hunk_selection_persists_only_accepted_hunks(tmp_path: Path):
+    import hashlib
+    import json
+
+    run_id = "a" * 32
+    patch_id = "b" * 32
+    engineering = tmp_path / ".codeagent" / "engineering"
+    patch_dir = engineering / run_id / "patches"
+    patch_dir.mkdir(parents=True)
+    diff = (
+        "diff --git a/src/a.py b/src/a.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/src/a.py\n"
+        "+++ b/src/a.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " a\n"
+        "-b\n"
+        "+B\n"
+        "@@ -10,2 +10,2 @@\n"
+        " x\n"
+        "-y\n"
+        "+Y\n"
+    )
+    patch = {"id": patch_id, "diff": diff, "sha256": hashlib.sha256(diff.encode()).hexdigest(),
+             "base_head": "NO_GIT_HEAD", "status": "pending"}
+    (patch_dir / f"{patch_id}.json").write_text(json.dumps(patch), encoding="utf-8")
+    state = {"id": run_id, "patch_id": patch_id, "phase": "awaiting_approval", "task": "test"}
+    (engineering / f"{run_id}.json").write_text(json.dumps(state), encoding="utf-8")
+
+    client = TestClient(create_app(tmp_path))
+    detail = client.get(f"/api/patches/{run_id}").json()
+    assert len(detail["hunks"]) == 2
+    selected = client.post(f"/api/patches/{run_id}/selection", json={"accepted_hunks": [1]})
+    assert selected.status_code == 200
+    updated = json.loads((patch_dir / f"{patch_id}.json").read_text(encoding="utf-8"))
+    assert "@@ -10,2 +10,2 @@" in updated["diff"]
+    assert "@@ -1,2 +1,2 @@" not in updated["diff"]
+    assert updated["selected_hunks"] == [0]

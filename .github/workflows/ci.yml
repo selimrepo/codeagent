@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, implementation, engineering-platform-v03, native-windows-desktop-v2]
+    branches: [main, implementation, engineering-platform-v03, native-windows-desktop-v2, electron-desktop]
   pull_request:
     branches: [main]
 concurrency:
@@ -16,13 +16,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
       - run: python scripts/vendor_monaco.py
       - run: python -m pip install -e ".[dev]"
+      - run: node --check electron/main.cjs && node --check electron/preload.cjs
       - run: ruff check --select F src tests
       - run: pytest -q
 
@@ -32,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -44,7 +45,6 @@ jobs:
         with:
           name: CodeAgent-Windows-Standalone
           path: |
-            dist/CodeAgentDesktop.exe
-            dist/codeagent.exe
+            release/electron/*.exe
           if-no-files-found: error
           retention-days: 30

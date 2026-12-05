@@ -18,6 +18,8 @@ def test_electron_uses_chromium_without_external_webview_runtime():
     package = (ROOT / "package.json").read_text(encoding="utf-8")
     main = (ROOT / "electron" / "main.cjs").read_text(encoding="utf-8")
     assert '"electron"' in package
+    assert '"dist:win": "electron-builder --win nsis --publish never"' in package
+    assert '"dist:linux": "electron-builder --linux dir --publish never"' in package
     assert "contextIsolation: true" in main
     assert "nodeIntegration: false" in main
     assert "webSecurity: true" in main

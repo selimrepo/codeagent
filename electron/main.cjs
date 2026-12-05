@@ -1,11 +1,14 @@
 const { app, BrowserWindow, Menu, dialog, shell } = require("electron");
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 
 let mainWindow;
 let backend;
 let backendPort;
+let backendLogPath;
+let backendExit;
 let activeWorkspace = process.env.CODEAGENT_WORKSPACE || process.argv.find((arg) => arg.startsWith("--workspace="))?.slice("--workspace=".length) || process.cwd();
 
 function reservePort() {
@@ -32,36 +35,61 @@ function backendCommand() {
   };
 }
 
+function appendBackendLog(stream, label, data) {
+  const line = data.toString();
+  stream.write(`[${new Date().toISOString()}] [${label}] ${line}${line.endsWith("\n") ? "" : "\n"}`);
+  if (label === "stderr") console.error("[CodeAgent backend]", line.trimEnd());
+  else console.log("[CodeAgent backend]", line.trimEnd());
+}
+
 async function startBackend(workspace) {
   if (backend) {
     backend.kill();
     backend = undefined;
   }
+  backendExit = undefined;
   const port = await reservePort();
   const spec = backendCommand();
   const args = [...spec.args, "--workspace", workspace, "--host", "127.0.0.1", "--port", String(port)];
+  const logDirectory = path.join(app.getPath("userData"), "logs");
+  fs.mkdirSync(logDirectory, { recursive: true });
+  backendLogPath = path.join(logDirectory, "backend.log");
+  const logStream = fs.createWriteStream(backendLogPath, { flags: "a" });
+  logStream.write(`\n[${new Date().toISOString()}] Starting backend\ncommand: ${spec.command}\nargs: ${JSON.stringify(args)}\nworkspace: ${workspace}\n`);
+
   backend = spawn(spec.command, args, {
     cwd: workspace,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, PYTHONUNBUFFERED: "1" }
   });
-  backend.stdout.on("data", (data) => console.log("[CodeAgent backend]", data.toString().trimEnd()));
-  backend.stderr.on("data", (data) => console.error("[CodeAgent backend]", data.toString().trimEnd()));
-  backend.once("error", (error) => dialog.showErrorBox("CodeAgent backend error", error.message));
+  backend.stdout.on("data", (data) => appendBackendLog(logStream, "stdout", data));
+  backend.stderr.on("data", (data) => appendBackendLog(logStream, "stderr", data));
+  backend.once("error", (error) => {
+    logStream.write(`[${new Date().toISOString()}] [spawn-error] ${error.stack || error.message}\n`);
+    dialog.showErrorBox("CodeAgent backend error", `${error.message}\n\nBackend log: ${backendLogPath}`);
+  });
+  backend.once("exit", (code, signal) => {
+    backendExit = { code, signal };
+    logStream.write(`[${new Date().toISOString()}] Backend exited: code=${code}, signal=${signal}\n`);
+    logStream.end();
+  });
   backendPort = port;
 
   const endpoint = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + 45000;
   while (Date.now() < deadline) {
-    if (!backend || backend.exitCode !== null) throw new Error("CodeAgent backend exited before becoming ready");
+    if (backendExit || !backend || backend.exitCode !== null) {
+      const exit = backendExit || { code: backend?.exitCode, signal: backend?.signalCode };
+      throw new Error(`CodeAgent backend exited before becoming ready (exit code: ${exit.code}, signal: ${exit.signal || "none"}). Log: ${backendLogPath}`);
+    }
     try {
       const response = await fetch(`${endpoint}/api/health`);
       if (response.ok) return endpoint;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error("CodeAgent backend did not become ready within 30 seconds");
+  throw new Error(`CodeAgent backend did not become ready within 45 seconds. Log: ${backendLogPath}`);
 }
 
 function createWindow(url) {
@@ -120,6 +148,11 @@ function showError(error) {
 app.whenReady().then(async () => {
   installMenu();
   try {
+    const hasExplicitWorkspace = Boolean(process.env.CODEAGENT_WORKSPACE || process.argv.some((arg) => arg.startsWith("--workspace=")));
+    if (app.isPackaged && !hasExplicitWorkspace) {
+      activeWorkspace = path.join(app.getPath("documents"), "CodeAgentWorkspace");
+      fs.mkdirSync(activeWorkspace, { recursive: true });
+    }
     const endpoint = await startBackend(activeWorkspace);
     createWindow(endpoint);
   } catch (error) {

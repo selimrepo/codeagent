@@ -57,7 +57,8 @@
           ]
         }
       ],
-      "category": "Development"
+      "category": "Development",
+      "executableName": "codeagent"
     }
   }
 }

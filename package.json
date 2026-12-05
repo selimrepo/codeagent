@@ -18,6 +18,9 @@
     "appId": "io.codeagent.desktop",
     "productName": "CodeAgent",
     "asar": true,
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "buildDependenciesFromSource": false,
     "files": [
       "electron/**/*",
       "package.json"
